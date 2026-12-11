@@ -7,7 +7,6 @@ Self-contained implementation tasks derived from [Missing Features & Roadmap Gap
 | 18 | [Windows Watch Service Driver & PowerShell Completions](18-windows-watch-service-and-powershell-completion.md) | Platform & Ops | `todo` |
 | 19 | [Server-Side Background Watch Scheduler for Remote Multi-User MCP](19-remote-mcp-watch-scheduler.md) | Platform & Ops | `todo` |
 | 20 | [Social-Login (Google/Facebook) Guided Auth Flow](20-social-login-auth-flow.md) | Platform & Ops | `todo` |
-| 21 | [Account Notifications (`Obavještenja`)](21-notifications.md) | OLX.ba Platform | `todo` |
 | 22 | [Order Shipment Tracking & Filters (`Narudžbe`)](22-order-tracking-and-filters.md) | OLX.ba Platform | `todo` |
 | 23 | [Price Offers & Negotiation (`Ponude`)](23-price-offers-negotiation.md) | OLX.ba Platform | `todo` |
 | 24 | [Promotions History & Scheduling (`Promocije`)](24-promotions-history-and-scheduling.md) | OLX.ba Platform | `todo` |

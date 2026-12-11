@@ -486,6 +486,8 @@ type writeAuditMeta struct {
 	listingID   int
 	dryRunTotal *float64
 	outcome     string
+	target      string
+	count       *int
 }
 
 func runWriteTool[T any](
@@ -527,6 +529,8 @@ func runWriteTool[T any](
 				ClientID:    clientID,
 				Outcome:     outcome,
 				DryRunTotal: meta.dryRunTotal,
+				Target:      meta.target,
+				Count:       meta.count,
 				Error:       err.Error(),
 			})
 			return nil, zero, err
@@ -544,6 +548,8 @@ func runWriteTool[T any](
 			ClientID:    clientID,
 			Outcome:     "elicitation_required",
 			DryRunTotal: meta.dryRunTotal,
+			Target:      meta.target,
+			Count:       meta.count,
 		})
 		return elicitRes, zero, nil
 	}
@@ -559,6 +565,8 @@ func runWriteTool[T any](
 			ClientID:    clientID,
 			Outcome:     outcome,
 			DryRunTotal: meta.dryRunTotal,
+			Target:      meta.target,
+			Count:       meta.count,
 			Error:       err.Error(),
 		})
 		return nil, zero, err
@@ -575,6 +583,8 @@ func runWriteTool[T any](
 		ClientID:    clientID,
 		Outcome:     outcome,
 		DryRunTotal: meta.dryRunTotal,
+		Target:      meta.target,
+		Count:       meta.count,
 	})
 	return nil, res, nil
 }

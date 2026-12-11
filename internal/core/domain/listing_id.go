@@ -48,8 +48,7 @@ func ParseListingID(raw string) (int, error) {
 		candidate = "https://" + candidate
 	}
 	if u, err := url.Parse(candidate); err == nil && (u.Scheme != "" || strings.HasPrefix(u.Path, "/artikal/")) {
-		lowerHost := strings.ToLower(u.Host)
-		if u.Host != "" && !strings.Contains(lowerHost, "olx.ba") && !strings.Contains(lowerHost, "pik.ba") {
+		if u.Host != "" && !IsPIKHost(u.Hostname()) {
 			return 0, fmt.Errorf("unsupported URL host %q (expected olx.ba or pik.ba)", u.Host)
 		}
 		if id, ok := matchArtikalID(u.Path); ok {
@@ -60,4 +59,16 @@ func ParseListingID(raw string) (int, error) {
 		return id, nil
 	}
 	return 0, fmt.Errorf("invalid listing ID or PIK URL %q", raw)
+}
+
+// IsPIKHost reports whether host (without port) is olx.ba or pik.ba, or a
+// subdomain of either, compared case-insensitively.
+func IsPIKHost(host string) bool {
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	for _, base := range []string{"olx.ba", "pik.ba"} {
+		if h == base || strings.HasSuffix(h, "."+base) {
+			return true
+		}
+	}
+	return false
 }

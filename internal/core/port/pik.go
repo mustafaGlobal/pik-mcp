@@ -338,6 +338,24 @@ func AsFavoritesGateway(gateway PikGateway) (PikFavoritesGateway, bool) {
 	return fg, ok
 }
 
+// PikNotificationsGateway is an optional outbound port covering the signed-in
+// user's OLX.ba account notifications (obavještenja).
+type PikNotificationsGateway interface {
+	// ListNotifications returns one page via GET /notifications. cursor is a
+	// previous page's NextCursor; "" returns the newest page.
+	ListNotifications(ctx context.Context, cursor string) (domain.NotificationsPage, error)
+	// DeleteNotification deletes one notification by UUID via POST /notifications/delete.
+	DeleteNotification(ctx context.Context, id string) (domain.NotificationMutationResult, error)
+	// ClearReadNotifications deletes every read notification via POST /notifications/delete-read.
+	ClearReadNotifications(ctx context.Context) (domain.NotificationMutationResult, error)
+}
+
+// AsNotificationsGateway returns gateway as PikNotificationsGateway when supported.
+func AsNotificationsGateway(gateway PikGateway) (PikNotificationsGateway, bool) {
+	ng, ok := gateway.(PikNotificationsGateway)
+	return ng, ok
+}
+
 // PikReviewsGateway is an optional outbound port covering public seller and
 // buyer review history (dojmovi).
 type PikReviewsGateway interface {

@@ -185,6 +185,23 @@ pik listings auto-refresh --interval 4h --min-age 48h --window 08:00-21:00 --web
 
 ---
 
+## Account Notifications
+
+List the notifications (obavještenja) shown under the bell icon on OLX.ba, delete one, or clear every read one. Requires sign-in (`pik login`). Viewing the list does not mark anything read.
+
+```bash
+pik notifications                                        # same as: pik notifications list
+pik notifications list --json                            # {"notifications":[…],"unread":1,"next_cursor":"…","per_page":20}
+pik notifications list --cursor <next_cursor>           # older page; the cursor is printed under each page
+pik notifications list --jsonl | jq -r 'select(.read|not) | .title'
+pik notifications delete <notification-uuid> --yes       # IDs come from the list output; asks first without --yes
+pik notifications clear-read --yes                       # permanently delete all read notifications
+```
+
+Each item has `id`, `category` (the raw event, e.g. `new_user`), `title`, `message`, `action`, an absolute `url` (http/https only; other link types are dropped), `external: true` when that link leaves olx.ba/pik.ba, `listing_id` when the link points to a listing, `read`, and `created_at` (UTC RFC3339). `unread` and `deleted` are `null` when the API does not report them.
+
+---
+
 ## Multi-Account Profiles
 
 ```bash

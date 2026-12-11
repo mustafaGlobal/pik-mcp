@@ -84,3 +84,17 @@ func TestDescriptionSnippet(t *testing.T) {
 		t.Fatalf("short snippet = %q, want %q", got, "Kratak opis")
 	}
 }
+
+func TestIsPIKHost(t *testing.T) {
+	for host, want := range map[string]bool{
+		"olx.ba": true, "www.olx.ba": true, "PIK.BA": true, "m.pik.ba.": true,
+		"notolx.ba": false, "olx.ba.evil.example": false, "example.com": false, "": false,
+	} {
+		if got := IsPIKHost(host); got != want {
+			t.Errorf("IsPIKHost(%q) = %v, want %v", host, got, want)
+		}
+	}
+	if _, err := ParseListingID("https://olx.ba.evil.example/artikal/79571154"); err == nil {
+		t.Error("ParseListingID accepted a look-alike host")
+	}
+}
