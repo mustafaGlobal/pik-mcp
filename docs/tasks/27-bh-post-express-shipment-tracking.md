@@ -3,7 +3,7 @@
 - **Status:** `todo`
 - **Area:** OLX.ba / PIK.ba Platform Features
 - **Parent:** [Missing Features](../missing-features.md#1-olxba--pikba-platform-features)
-- **Related:** [Task 22: Order Shipment Tracking & Filters](22-order-tracking-and-filters.md)
+- **Related:** Task 22 (shipped: `pik orders track` / `track_order`, built from PIK order data)
 
 ## Goal
 Build a reliable tracking service/adapter for local OLX / BH Post Express shipments (UPU S10 format, e.g. `EE648027661BA`) that fetches granular local post-office scan events from `posta.ba`, enriches them with OLX.ba order metadata, and gracefully falls back to OLX order status or a multi-carrier aggregator API.

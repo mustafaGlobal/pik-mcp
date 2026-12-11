@@ -357,10 +357,15 @@ func AsReviewsGateway(gateway PikGateway) (PikReviewsGateway, bool) {
 // (Brza dostava) orders, tracking status, and order confirmation/cancellation.
 type PikOrdersGateway interface {
 	// ListOrders returns one page of OLX Delivery orders via GET /delivery.
-	// role may be "" (all), "buying" (outgoing), or "selling" (incoming).
-	ListOrders(ctx context.Context, role string, page int) (domain.OrdersPage, error)
+	// q.Role ("", "buying", "selling") is sent to the API; State, Courier,
+	// Payment and Query are applied client-side over the scanned pages.
+	ListOrders(ctx context.Context, q domain.OrderListQuery) (domain.OrdersPage, error)
 	// GetOrder fetches a single delivery order by ID.
 	GetOrder(ctx context.Context, orderID int) (domain.DeliveryOrder, error)
+	// TrackOrder returns the shipment view (`Prati pošiljku`) of an order,
+	// built from PIK's own order status history. It is the seam for richer
+	// courier scan sources (roadmap task 27).
+	TrackOrder(ctx context.Context, orderID int) (domain.OrderTracking, error)
 	// ConfirmOrder accepts/confirms an incoming order via POST /delivery/:id/confirm.
 	ConfirmOrder(ctx context.Context, orderID int) (domain.OrderMutationResult, error)
 	// CancelOrder cancels an order via POST /delivery/:id/cancel.

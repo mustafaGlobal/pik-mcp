@@ -4,15 +4,18 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
+	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-// OrdersCmd groups OLX Delivery (Brza dostava) order subcommands (`pik orders list|show|accept|cancel`).
+// OrdersCmd groups OLX Delivery (Brza dostava) order subcommands (`pik orders list|show|track|accept|cancel`).
 type OrdersCmd struct {
-	List   OrdersListCmd   `cmd:"" aliases:"ls" default:"withargs" help:"List OLX Delivery orders (all, buying/outgoing, or selling/incoming)."`
+	List   OrdersListCmd   `cmd:"" aliases:"ls" default:"withargs" help:"List OLX Delivery orders, filtered by role, state, courier, payment, or a search query."`
 	Show   OrdersShowCmd   `cmd:"" aliases:"get" help:"Show full detail and tracking history of an OLX Delivery order."`
+	Track  OrdersTrackCmd  `cmd:"" aliases:"pracenje" help:"Follow an order's shipment: stage, courier, tracking number and status milestones."`
 	Accept OrdersAcceptCmd `cmd:"" aliases:"confirm" help:"Accept/confirm an incoming OLX Delivery order (requires --yes)."`
 	Cancel OrdersCancelCmd `cmd:"" help:"Cancel an OLX Delivery order (requires --yes)."`
 }
@@ -21,6 +24,10 @@ type OrdersCmd struct {
 type OrdersListCmd struct {
 	HTTPFlags `embed:""`
 	Role      string `name:"role" default:"all" enum:"all,buying,selling,outgoing,incoming" help:"Filter by role: all, buying (outgoing), or selling (incoming)."`
+	State     string `name:"state" default:"all" help:"Filter by state: all, active (aktivne), or finished (zavrsene)."`
+	Courier   string `name:"courier" default:"all" help:"Filter by courier: all, bhp (BH Post Express), a2b, or flex (Moja dostava)."`
+	Payment   string `name:"payment" default:"all" help:"Filter by payment: all, card, or cod (cash on delivery)."`
+	Query     string `name:"query" short:"q" help:"Search order ID, code, tracking number, listing titles, buyer and seller (max 100 characters)."`
 	Page      int    `name:"page" default:"1" help:"Result page (1-based)."`
 	JSON      bool   `name:"json" help:"Emit JSON output."`
 	JSONL     bool   `name:"jsonl" aliases:"ndjson" help:"Emit JSON Lines (one order per line)."`
@@ -32,11 +39,16 @@ func (c *OrdersListCmd) Run(ctx context.Context, gateway port.PikGateway, out io
 	if !ok {
 		return fmt.Errorf("gateway does not support delivery orders")
 	}
-	res, err := og.ListOrders(ctx, c.Role, c.Page)
+	res, err := og.ListOrders(ctx, domain.OrderListQuery{
+		Role: c.Role, State: c.State, Courier: c.Courier, Payment: c.Payment, Query: c.Query, Page: c.Page,
+	})
 	if err != nil {
 		return err
 	}
 	if c.JSONL {
+		if res.Truncated {
+			fmt.Fprintln(ordersStderr, truncatedOrdersNote(res))
+		}
 		for _, o := range res.Orders {
 			if err := writeJSONLine(out, o); err != nil {
 				return err
@@ -47,7 +59,18 @@ func (c *OrdersListCmd) Run(ctx context.Context, gateway port.PikGateway, out io
 	if c.JSON {
 		return writeJSONLine(out, res)
 	}
+	if res.Truncated {
+		fmt.Fprintln(out, truncatedOrdersNote(res))
+	}
 	if len(res.Orders) == 0 {
+		if res.Total > 0 && res.Page > res.LastPage {
+			fmt.Fprintf(out, "Page %d is past the last page (%d) of %d matching orders.\n", res.Page, res.LastPage, res.Total)
+			return nil
+		}
+		if res.Filters != nil {
+			fmt.Fprintln(out, "No OLX Delivery orders match these filters.")
+			return nil
+		}
 		fmt.Fprintln(out, "No OLX Delivery orders found.")
 		return nil
 	}
@@ -66,6 +89,13 @@ func (c *OrdersListCmd) Run(ctx context.Context, gateway port.PikGateway, out io
 		fmt.Fprintf(out, "    %s\n", title)
 	}
 	return nil
+}
+
+// ordersStderr receives notes that must not mix with JSON Lines output.
+var ordersStderr io.Writer = os.Stderr
+
+func truncatedOrdersNote(res domain.OrdersPage) string {
+	return fmt.Sprintf("Note: searched the first %d orders only; total and page count may be higher.", res.Scanned)
 }
 
 // OrdersShowCmd displays full details and tracking timeline for one order.
@@ -125,6 +155,74 @@ func (c *OrdersShowCmd) Run(ctx context.Context, gateway port.PikGateway, out io
 				desc = " — " + strings.TrimSpace(u.Description)
 			}
 			fmt.Fprintf(out, "  [%s] %s%s\n", formatUnixShort(u.Timestamp), u.Title, desc)
+		}
+	}
+	return nil
+}
+
+// OrdersTrackCmd shows the shipment view (`Prati pošiljku`) of one order.
+type OrdersTrackCmd struct {
+	HTTPFlags `embed:""`
+	OrderID   int  `arg:"" name:"order-id" help:"OLX Delivery order ID."`
+	JSON      bool `name:"json" help:"Emit JSON output."`
+}
+
+var orderStageLabels = map[string]string{
+	"new":        "Waiting for seller approval",
+	"preparing":  "Preparing shipment",
+	"in_transit": "In transit",
+	"delivered":  "Delivered",
+	"returned":   "Returned to sender",
+	"cancelled":  "Cancelled",
+}
+
+func (c *OrdersTrackCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
+	port.Configure(gateway, c.HTTPFlags.options())
+	og, ok := port.AsOrdersGateway(gateway)
+	if !ok {
+		return fmt.Errorf("gateway does not support delivery orders")
+	}
+	tr, err := og.TrackOrder(ctx, c.OrderID)
+	if err != nil {
+		return err
+	}
+	if c.JSON {
+		return writeJSONLine(out, tr)
+	}
+	stage := orderStageLabels[tr.Stage]
+	if stage == "" {
+		stage = tr.Status.Title
+	}
+	fmt.Fprintf(out, "Order #%d (%s): %s\n", tr.OrderID, tr.CustomCode, stage)
+	if tr.Carrier != nil && tr.Carrier.Title != "" {
+		fmt.Fprintf(out, "Carrier:     %s\n", tr.Carrier.Title)
+	}
+	if tr.TrackingNumber != "" {
+		fmt.Fprintf(out, "Tracking:    %s\n", tr.TrackingNumber)
+	} else {
+		fmt.Fprintln(out, "Tracking:    not assigned yet")
+	}
+	if tr.Announcement != "" {
+		fmt.Fprintf(out, "Announcement: %s\n", tr.Announcement)
+	}
+	if tr.TrackingURL != "" {
+		fmt.Fprintf(out, "Courier link: %s\n", tr.TrackingURL)
+	}
+	if tr.IsDelayed || tr.IsDeliveryLate {
+		fmt.Fprintln(out, "Note:        this delivery is running late.")
+	}
+	if len(tr.Milestones) > 0 {
+		fmt.Fprintln(out, "Milestones:")
+		for _, m := range tr.Milestones {
+			marker := " "
+			if m.Current {
+				marker = ">"
+			}
+			desc := ""
+			if m.Description != "" {
+				desc = " — " + m.Description
+			}
+			fmt.Fprintf(out, "  %s [%s] %s%s\n", marker, formatUnixShort(m.Timestamp), m.Title, desc)
 		}
 	}
 	return nil

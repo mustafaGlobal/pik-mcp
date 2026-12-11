@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -148,5 +149,114 @@ func TestMCPOrdersReadWriteConfirmAndAudit(t *testing.T) {
 		if len(got) != 2 || got[0] != "denied_confirm" || got[1] != "success" {
 			t.Fatalf("unexpected audit outcomes for %q: %+v", tool, got)
 		}
+	}
+}
+
+func TestMCPTrackOrderAndListFilters(t *testing.T) {
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_TOKEN", "tok-mcp-orders")
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/delivery" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{
+					"id": 3711066, "custom_code": "OLX3711066", "tracking_number": "EE648027661BA",
+					"tracking_url":  "https://www.posta.ba/pracenje-posiljaka/?prijemniBroj=EE648027661BA",
+					"status":        map[string]any{"id": 2, "title": "Poslano"},
+					"delivery_type": map[string]any{"id": 2, "label": "bhp", "title": "BH Post Express"},
+					"status_updates": []map[string]any{
+						{"status": 0, "title": "Čekanje", "timestamp": 1796148845},
+						{"status": 2, "title": "Poslano", "timestamp": 1796148964},
+					},
+					"buyer": map[string]any{"username": "kupac"}, "seller": map[string]any{"username": "vujs"},
+				},
+				{
+					"id": 42, "status": map[string]any{"id": 4, "title": "Isporučeno"},
+					"delivery_type": map[string]any{"id": 3, "label": "a2b", "title": "A2B"},
+					"buyer":         map[string]any{"username": "kupac"}, "seller": map[string]any{"username": "vujs"},
+				},
+			},
+			"meta": map[string]any{"current_page": 1, "last_page": 1, "per_page": 20, "total": 2},
+		})
+	}))
+	defer api.Close()
+
+	gw := pik.NewClientWithOptions(port.HTTPOptions{BaseURL: api.URL, CacheDir: t.TempDir(), NoCache: true, RPS: 100, Concurrency: 4})
+	ctx := context.Background()
+	srv := NewServerWithOptions(gw, ServerOptions{EnableWrites: false})
+	ct, st := mcpsdk.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test", Version: "1.0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+
+	tools, err := sess.ListTools(ctx, &mcpsdk.ListToolsParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, tool := range tools.Tools {
+		if tool.Name == "track_order" {
+			found = true
+			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+				t.Fatalf("track_order must be read-only: %+v", tool.Annotations)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("track_order missing from the read-only server")
+	}
+
+	call := func(name string, args map[string]any) (*mcpsdk.CallToolResult, map[string]any) {
+		t.Helper()
+		res, err := sess.CallTool(ctx, &mcpsdk.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var body map[string]any
+		if res.StructuredContent != nil {
+			b, _ := json.Marshal(res.StructuredContent)
+			_ = json.Unmarshal(b, &body)
+		}
+		return res, body
+	}
+
+	res, body := call("list_orders", map[string]any{"state": "finished", "courier": "a2b"})
+	if res.IsError {
+		t.Fatalf("list_orders filtered failed: %+v", res)
+	}
+	orders, _ := body["orders"].([]any)
+	if len(orders) != 1 || body["filters"] == nil {
+		t.Fatalf("unexpected filtered body: %+v", body)
+	}
+	if res, _ := call("list_orders", map[string]any{"payment": "paypal"}); !res.IsError {
+		t.Fatal("expected invalid payment to be a tool error")
+	}
+
+	res, body = call("track_order", map[string]any{"order_id": 3711066})
+	if res.IsError || body["stage"] != "in_transit" || body["source"] != "pik_order" {
+		t.Fatalf("track_order: %+v / %+v", res, body)
+	}
+	if ms, _ := body["milestones"].([]any); len(ms) != 2 {
+		t.Fatalf("milestones: %+v", body["milestones"])
+	}
+	if res, _ := call("track_order", map[string]any{"order_id": 0}); !res.IsError {
+		t.Fatal("expected order_id 0 to fail")
+	}
+	res, _ = call("track_order", map[string]any{"order_id": 777})
+	if !res.IsError {
+		t.Fatal("expected unknown order to fail")
+	}
+	b, _ := json.Marshal(res.Content)
+	if !strings.Contains(string(b), "not found") {
+		t.Fatalf("unknown order error should say not found: %s", b)
 	}
 }

@@ -185,6 +185,23 @@ pik listings auto-refresh --interval 4h --min-age 48h --window 08:00-21:00 --web
 
 ---
 
+## OLX Delivery Orders (`Narudžbe`)
+
+```bash
+# List orders; filters combine (AND)
+pik orders list --role selling                 # all | buying (outgoing) | selling (incoming)
+pik orders list --state active                 # all | active | finished (delivered, returned, cancelled)
+pik orders list --courier bhp                  # all | bhp (BH Post Express) | a2b | flex (Moja dostava)
+pik orders list --payment cod                  # all | card | cod (cash on delivery)
+pik orders list -q EE648027661BA               # order ID, code, tracking number, listing title, buyer/seller (max 100 chars)
+
+# Follow a shipment (Prati pošiljku): stage, courier, tracking number, courier link, milestones
+pik orders track <order-id>                    # --json
+pik orders show <order-id>
+```
+
+`--state`, `--courier`, `--payment` and `-q` are applied client-side: `pik` reads pages of orders (`GET /delivery`) one by one and pages the matches itself (20 per page, `--page` up to 10000). It stops at the last page, after 20 pages, or once it has enough matches for the requested page, so a filtered list costs up to 20 requests. When it stops early the output says so (`"truncated": true` in JSON, a note on stderr with `--jsonl`) and the total and page count are lower bounds. `show` and `track` look orders up in the same first 20 pages. An order with no courier or no known payment method never matches those filters. Courier labels other than `bhp` and the payment fields are not yet confirmed from real orders, so the courier filter also matches the carrier name. `track` only prints the courier link when it is an `http(s)` URL; detailed courier scan events are not included.
+
 ## Multi-Account Profiles
 
 ```bash

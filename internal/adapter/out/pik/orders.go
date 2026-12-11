@@ -9,12 +9,16 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-const maxOrderLookupPages = 20
+const (
+	maxOrderLookupPages = 20
+	orderFilterPageSize = 20
+)
 
 type deliveryOrderDTO struct {
 	ID             int     `json:"id"`
@@ -70,16 +74,23 @@ type deliveryOrderDTO struct {
 	OriginalDeliveryPrice float64 `json:"original_delivery_price"`
 	TotalPrice            string  `json:"total_price"`
 	SellerPaysFee         bool    `json:"seller_pays_fee"`
-	Note                  *string `json:"note"`
-	CanCancel             bool    `json:"can_cancel"`
-	CanGenerateSlip       bool    `json:"can_generate_slip"`
-	CanLeaveFeedback      bool    `json:"can_leave_feedback"`
-	HasFeedback           bool    `json:"has_feedback"`
-	IsDelayed             bool    `json:"is_delayed"`
-	IsDeliveryLate        bool    `json:"is_delivery_late"`
-	DeliveredAt           int64   `json:"delivered_at"`
-	CreatedAt             int64   `json:"created_at"`
-	UpdatedAt             int64   `json:"updated_at"`
+	// Payment fields are unverified: no captured order carried one yet, so
+	// every plausible shape is decoded tolerantly (see paymentMethodFromDTO).
+	Payment          json.RawMessage `json:"payment"`
+	PaymentType      json.RawMessage `json:"payment_type"`
+	PaymentMethod    json.RawMessage `json:"payment_method"`
+	CardPayment      json.RawMessage `json:"card_payment"`
+	IsCardPayment    json.RawMessage `json:"is_card_payment"`
+	Note             *string         `json:"note"`
+	CanCancel        bool            `json:"can_cancel"`
+	CanGenerateSlip  bool            `json:"can_generate_slip"`
+	CanLeaveFeedback bool            `json:"can_leave_feedback"`
+	HasFeedback      bool            `json:"has_feedback"`
+	IsDelayed        bool            `json:"is_delayed"`
+	IsDeliveryLate   bool            `json:"is_delivery_late"`
+	DeliveredAt      int64           `json:"delivered_at"`
+	CreatedAt        int64           `json:"created_at"`
+	UpdatedAt        int64           `json:"updated_at"`
 }
 
 func parseLocalizedAmount(raw string, fallback float64) float64 {
@@ -154,7 +165,7 @@ func (o deliveryOrderDTO) toDomain() domain.DeliveryOrder {
 		ID:             o.ID,
 		CustomCode:     o.CustomCode,
 		TrackingNumber: o.TrackingNumber,
-		TrackingURL:    trackingURL,
+		TrackingURL:    domain.SafeHTTPURL(trackingURL),
 		ExternalID:     o.ExternalID,
 		ExternalIDText: o.ExternalIDText,
 		Status: domain.OrderStatus{
@@ -182,6 +193,7 @@ func (o deliveryOrderDTO) toDomain() domain.DeliveryOrder {
 		Price:            o.OriginalPrice,
 		DeliveryPrice:    o.OriginalDeliveryPrice,
 		TotalPrice:       total,
+		PaymentMethod:    o.paymentMethod(),
 		SellerPaysFee:    o.SellerPaysFee,
 		Note:             note,
 		CanCancel:        o.CanCancel,
@@ -206,19 +218,14 @@ type deliveryOrdersResponseDTO struct {
 	} `json:"meta"`
 }
 
-// ListOrders implements port.PikOrdersGateway.
-func (c *Client) ListOrders(ctx context.Context, role string, page int) (domain.OrdersPage, error) {
-	parsedRole, err := domain.ParseOrderRole(role)
-	if err != nil {
-		return domain.OrdersPage{}, err
-	}
+// listOrdersPage fetches one raw page of GET /delivery.
+func (c *Client) listOrdersPage(ctx context.Context, role string, page int) (domain.OrdersPage, error) {
 	if page <= 0 {
 		page = 1
 	}
-
 	q := url.Values{"page": {strconv.Itoa(page)}}
-	if parsedRole != "" {
-		q.Set("role", parsedRole)
+	if role != "" {
+		q.Set("role", role)
 	}
 	endpoint := c.baseURL() + "/delivery?" + q.Encode()
 
@@ -247,7 +254,7 @@ func (c *Client) ListOrders(ctx context.Context, role string, page int) (domain.
 	}
 
 	return domain.OrdersPage{
-		Role:     parsedRole,
+		Role:     role,
 		Orders:   orders,
 		Page:     currentPage,
 		LastPage: lastPage,
@@ -256,32 +263,120 @@ func (c *Client) ListOrders(ctx context.Context, role string, page int) (domain.
 	}, nil
 }
 
-// GetOrder implements port.PikOrdersGateway.
+// ListOrders implements port.PikOrdersGateway.
+//
+// Without filters it returns the API page as is (one request). With filters
+// it scans API pages, keeps matching orders, and pages the matches locally
+// (orderFilterPageSize per page). api.olx.ba ignores unknown query parameters,
+// so filters are never trusted to the server.
+//
+// The scan stops at the last API page, at maxOrderLookupPages, or as soon as
+// it holds one match past the requested local page. In the last two cases
+// Truncated is true and Total/LastPage are lower bounds.
+func (c *Client) ListOrders(ctx context.Context, query domain.OrderListQuery) (domain.OrdersPage, error) {
+	q, err := query.Normalize()
+	if err != nil {
+		return domain.OrdersPage{}, err
+	}
+	if !q.HasFilters() {
+		return c.listOrdersPage(ctx, q.Role, q.Page)
+	}
+
+	// Matches needed to fill the requested page and prove a next one exists.
+	// q.Page is capped by Normalize, so this cannot overflow.
+	enough := q.Page*orderFilterPageSize + 1
+	matches := make([]domain.DeliveryOrder, 0)
+	scanned := 0
+	truncated := false
+	for page := 1; ; page++ {
+		res, err := c.listOrdersPage(ctx, q.Role, page)
+		if err != nil {
+			return domain.OrdersPage{}, err
+		}
+		scanned += len(res.Orders)
+		for _, o := range res.Orders {
+			if domain.OrderMatches(o, q) {
+				matches = append(matches, o)
+			}
+		}
+		if page >= res.LastPage || len(res.Orders) == 0 {
+			break
+		}
+		if page >= maxOrderLookupPages || len(matches) >= enough {
+			truncated = true
+			break
+		}
+	}
+
+	lastPage := (len(matches) + orderFilterPageSize - 1) / orderFilterPageSize
+	if lastPage < 1 {
+		lastPage = 1
+	}
+	pageOrders := make([]domain.DeliveryOrder, 0, orderFilterPageSize)
+	if q.Page <= lastPage {
+		from := (q.Page - 1) * orderFilterPageSize
+		to := min(from+orderFilterPageSize, len(matches))
+		pageOrders = append(pageOrders, matches[from:to]...)
+	}
+	filters := q
+	filters.Page = 0
+	return domain.OrdersPage{
+		Role:      q.Role,
+		Orders:    pageOrders,
+		Page:      q.Page,
+		LastPage:  lastPage,
+		PerPage:   orderFilterPageSize,
+		Total:     len(matches),
+		Filters:   &filters,
+		Scanned:   scanned,
+		Truncated: truncated,
+	}, nil
+}
+
+// GetOrder implements port.PikOrdersGateway. The API has no per-order
+// endpoint (GET /delivery/:id is 404), so it scans list pages.
 func (c *Client) GetOrder(ctx context.Context, orderID int) (domain.DeliveryOrder, error) {
 	if orderID <= 0 {
 		return domain.DeliveryOrder{}, fmt.Errorf("order_id must be positive")
 	}
+	scanned := 0
 	for page := 1; page <= maxOrderLookupPages; page++ {
-		res, err := c.ListOrders(ctx, "", page)
+		res, err := c.listOrdersPage(ctx, "", page)
 		if err != nil {
 			return domain.DeliveryOrder{}, err
 		}
+		scanned += len(res.Orders)
 		for _, o := range res.Orders {
 			if o.ID == orderID {
 				return o, nil
 			}
 		}
 		if page >= res.LastPage || len(res.Orders) == 0 {
-			break
+			return domain.DeliveryOrder{}, orderNotFound(orderID, "")
 		}
 	}
-	return domain.DeliveryOrder{}, &port.APIError{
+	return domain.DeliveryOrder{}, orderNotFound(orderID, fmt.Sprintf(
+		" in the first %d orders (lookup limit of %d pages reached; older orders cannot be looked up)", scanned, maxOrderLookupPages))
+}
+
+func orderNotFound(orderID int, scope string) error {
+	return &port.APIError{
 		Status:   http.StatusNotFound,
 		Method:   http.MethodGet,
-		Endpoint: fmt.Sprintf("/delivery/%d", orderID),
-		Message:  fmt.Sprintf("delivery order %d not found", orderID),
+		Endpoint: "/delivery",
+		Message:  fmt.Sprintf("delivery order %d not found%s", orderID, scope),
 		Err:      port.ErrNotFound,
 	}
+}
+
+// TrackOrder implements port.PikOrdersGateway. API errors pass through
+// unchanged; only an order absent from the scanned pages is ErrNotFound.
+func (c *Client) TrackOrder(ctx context.Context, orderID int) (domain.OrderTracking, error) {
+	o, err := c.GetOrder(ctx, orderID)
+	if err != nil {
+		return domain.OrderTracking{}, err
+	}
+	return domain.BuildOrderTracking(o), nil
 }
 
 // ConfirmOrder implements port.PikOrdersGateway.
@@ -339,4 +434,86 @@ func decodeOrderMutation(orderID int, action string, body []byte) domain.OrderMu
 		}
 	}
 	return res
+}
+
+// paymentMethod maps the (unverified) payment fields to "card", "cod" or "".
+// It checks, in order: payment (object with card/type/method, or a string),
+// payment_type, payment_method, card_payment, is_card_payment.
+func (o deliveryOrderDTO) paymentMethod() string {
+	if pm := paymentFromRaw(o.Payment); pm != "" {
+		return pm
+	}
+	for _, raw := range []json.RawMessage{o.PaymentType, o.PaymentMethod} {
+		if pm := paymentFromRaw(raw); pm != "" {
+			return pm
+		}
+	}
+	for _, raw := range []json.RawMessage{o.CardPayment, o.IsCardPayment} {
+		var b *bool
+		if len(raw) > 0 && json.Unmarshal(raw, &b) == nil && b != nil {
+			if *b {
+				return "card"
+			}
+			return "cod"
+		}
+	}
+	return ""
+}
+
+func paymentFromRaw(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return paymentFromString(s)
+	}
+	var obj struct {
+		Card   *bool  `json:"card"`
+		Type   string `json:"type"`
+		Method string `json:"method"`
+		Label  string `json:"label"`
+	}
+	if json.Unmarshal(raw, &obj) != nil {
+		return ""
+	}
+	if obj.Card != nil {
+		if *obj.Card {
+			return "card"
+		}
+		return "cod"
+	}
+	for _, v := range []string{obj.Type, obj.Method, obj.Label} {
+		if pm := paymentFromString(v); pm != "" {
+			return pm
+		}
+	}
+	return ""
+}
+
+// paymentFromString classifies a payment label by whole words, so "discard"
+// is not "card". A label naming both a card word and a cash-on-delivery word
+// (e.g. "kartično pri preuzimanju", card on delivery) is ambiguous: "".
+func paymentFromString(s string) string {
+	words := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	card, cod := false, false
+	for _, w := range words {
+		switch w {
+		case "card", "cards", "kartica", "karticom", "karticno", "kartično", "kartice":
+			card = true
+		case "cod", "cash", "gotovina", "gotovinom", "pouzece", "pouzeće", "pouzecem", "pouzećem", "preuzimanju":
+			cod = true
+		}
+	}
+	switch {
+	case card && !cod:
+		return "card"
+	case cod && !card:
+		return "cod"
+	default:
+		return ""
+	}
 }

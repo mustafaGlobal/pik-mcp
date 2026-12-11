@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
@@ -84,14 +85,14 @@ func TestDeliveryOrdersReadConfirmCancelAndErrors(t *testing.T) {
 	ctx := context.Background()
 
 	// ListOrders (buying + selling)
-	buying, err := client.ListOrders(ctx, "outgoing", 1)
+	buying, err := client.ListOrders(ctx, domain.OrderListQuery{Role: "outgoing", Page: 1})
 	if err != nil {
 		t.Fatalf("ListOrders(outgoing): %v", err)
 	}
 	if buying.Role != "buying" || len(buying.Orders) != 1 || buying.Orders[0].TotalPrice != 461 || buying.Orders[0].Carrier.Title != "BH Post Express" {
 		t.Fatalf("unexpected buying orders: %+v", buying)
 	}
-	selling, err := client.ListOrders(ctx, "incoming", 1)
+	selling, err := client.ListOrders(ctx, domain.OrderListQuery{Role: "incoming", Page: 1})
 	if err != nil || selling.Role != "selling" || len(selling.Orders) != 0 {
 		t.Fatalf("unexpected selling orders: err=%v res=%+v", err, selling)
 	}
@@ -116,7 +117,7 @@ func TestDeliveryOrdersReadConfirmCancelAndErrors(t *testing.T) {
 	}
 
 	// Validation & 422 & 401
-	if _, err := client.ListOrders(ctx, "bogus", 1); err == nil {
+	if _, err := client.ListOrders(ctx, domain.OrderListQuery{Role: "bogus", Page: 1}); err == nil {
 		t.Fatal("expected error for invalid role")
 	}
 	confirmStatus.Store(http.StatusUnprocessableEntity)
@@ -124,7 +125,7 @@ func TestDeliveryOrdersReadConfirmCancelAndErrors(t *testing.T) {
 		t.Fatalf("expected ErrValidation on 422, got %v", err)
 	}
 	authFail.Store(true)
-	if _, err := client.ListOrders(ctx, "", 1); !errors.Is(err, port.ErrUnauthorized) {
+	if _, err := client.ListOrders(ctx, domain.OrderListQuery{Page: 1}); !errors.Is(err, port.ErrUnauthorized) {
 		t.Fatalf("expected ErrUnauthorized on 401, got %v", err)
 	}
 }
