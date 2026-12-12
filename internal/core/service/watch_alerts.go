@@ -77,6 +77,57 @@ func ValidateWebhookURL(rawURL string) (string, error) {
 	return trimmed, nil
 }
 
+// ValidateWebhookURLWithPolicy validates a webhook URL. With allowPrivate
+// false it is ValidateWebhookURL. With allowPrivate true (an operator's
+// explicit opt-in for self-hosted receivers on a LAN) it accepts http and
+// https URLs to any host, including loopback and private addresses.
+func ValidateWebhookURLWithPolicy(rawURL string, allowPrivate bool) (string, error) {
+	if !allowPrivate {
+		return ValidateWebhookURL(rawURL)
+	}
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", fmt.Errorf("webhook URL cannot be empty")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid webhook URL %q: %w", rawURL, err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http") {
+		return "", fmt.Errorf("webhook URL %q must use http or https", rawURL)
+	}
+	if strings.TrimSpace(u.Hostname()) == "" {
+		return "", fmt.Errorf("webhook URL %q must include a host", rawURL)
+	}
+	return trimmed, nil
+}
+
+// NewWebhookHTTPClient returns NewSafeWebhookHTTPClient, or with allowPrivate
+// a client that may reach private and loopback addresses but still ignores
+// proxy environment variables, times out, and limits redirects to http(s).
+func NewWebhookHTTPClient(allowPrivate bool) *http.Client {
+	if !allowPrivate {
+		return NewSafeWebhookHTTPClient()
+	}
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			Proxy:               nil,
+			DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout: 5 * time.Second,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return fmt.Errorf("stopped after 3 redirects")
+			}
+			if _, err := ValidateWebhookURLWithPolicy(req.URL.String(), true); err != nil {
+				return fmt.Errorf("blocked webhook redirect: %w", err)
+			}
+			return nil
+		},
+	}
+}
+
 // ValidateWebhookURLs validates and deduplicates a list of webhook URLs.
 func ValidateWebhookURLs(urls []string) ([]string, error) {
 	if len(urls) == 0 {
@@ -103,6 +154,14 @@ func isBlockedWebhookAddr(addr netip.Addr) bool {
 		return true
 	}
 	addr = addr.Unmap()
+	if embedded, ok := embeddedIPv4(addr); ok && isBlockedWebhookAddr(embedded) {
+		return true
+	}
+	for _, prefix := range reservedWebhookPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
 	return addr.IsLoopback() ||
 		addr.IsPrivate() ||
 		addr.IsLinkLocalUnicast() ||
@@ -111,6 +170,39 @@ func isBlockedWebhookAddr(addr netip.Addr) bool {
 		addr.IsMulticast() ||
 		addr.IsUnspecified() ||
 		cgnatPrefix.Contains(addr)
+}
+
+// reservedWebhookPrefixes are special-use ranges that are neither private nor
+// loopback in netip's terms but must not be reachable from a webhook either.
+var reservedWebhookPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),      // "this network"
+	netip.MustParsePrefix("192.0.0.0/24"),   // IETF protocol assignments
+	netip.MustParsePrefix("198.18.0.0/15"),  // benchmarking
+	netip.MustParsePrefix("240.0.0.0/4"),    // reserved, including broadcast
+	netip.MustParsePrefix("100::/64"),       // IPv6 discard-only
+	netip.MustParsePrefix("2001:db8::/32"),  // IPv6 documentation
+	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64
+}
+
+// nat64Prefix and sixToFourPrefix embed an IPv4 address in an IPv6 one, so a
+// NAT64 or 6to4 gateway could route them to a blocked IPv4 target.
+var (
+	nat64Prefix     = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFourPrefix = netip.MustParsePrefix("2002::/16")
+)
+
+func embeddedIPv4(addr netip.Addr) (netip.Addr, bool) {
+	if !addr.Is6() {
+		return netip.Addr{}, false
+	}
+	b := addr.As16()
+	switch {
+	case nat64Prefix.Contains(addr):
+		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
+	case sixToFourPrefix.Contains(addr):
+		return netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}), true
+	}
+	return netip.Addr{}, false
 }
 
 // NewSafeWebhookHTTPClient returns an HTTP client hardened against SSRF and DNS

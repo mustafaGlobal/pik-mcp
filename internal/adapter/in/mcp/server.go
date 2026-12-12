@@ -1748,6 +1748,13 @@ func NewServer(gateway port.PikGateway) *mcpsdk.Server {
 
 // NewServerWithOptions builds an MCP server configured by opts.
 func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.Server {
+	server, _ := newServerWithHub(gateway, opts)
+	return server
+}
+
+// newServerWithHub builds the server and also returns its watch subscription
+// hub, so the background watch scheduler can notify subscribed sessions.
+func newServerWithHub(gateway port.PikGateway, opts ServerOptions) (*mcpsdk.Server, *watchSubscriptionHub) {
 	instructions := "Tools for searching, analyzing, and inspecting accounts on PIK marketplace.\n\n" +
 		"Typical flows:\n" +
 		"- Discover category IDs: start with suggest_category or find_category, or browse incrementally with list_categories(parent_id, max_depth) and inspect posting/filter rules via get_category.\n" +
@@ -2218,5 +2225,5 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		registerOrdersWriteTools(server, gateway)
 	}
 
-	return server
+	return server, subs
 }

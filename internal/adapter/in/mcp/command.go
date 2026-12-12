@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -35,6 +36,9 @@ type McpCmd struct {
 	CredentialKey string `name:"credential-key" env:"PIK_MCP_CREDENTIAL_KEY" help:"Optional encryption key for saved OAuth user credentials (auto-generated in data dir if unset)."`
 	OAuth         bool   `name:"oauth" help:"Enable OAuth 2.0 (authorization code + PKCE) for --http; each user signs in with their own PIK account in the browser."`
 	EnableWrites bool   `name:"enable-writes" help:"Expose seller write/mutation tools (listing CRUD, images, discounts, sponsorship). Also enabled by PIK_MCP_ENABLE_WRITES=1."`
+
+	WatchInterval             time.Duration `name:"watch-interval" env:"PIK_MCP_WATCH_INTERVAL" help:"With --http --oauth, run every user's saved watches on this interval (minimum 5m, e.g. 15m) and deliver their webhook alerts. Off by default."`
+	WatchAllowPrivateWebhooks bool          `name:"watch-allow-private-webhooks" help:"Let scheduled watch webhooks reach loopback/private addresses and plain http (only for trusted self-hosted receivers; weakens SSRF protection)."`
 }
 
 func envTruthy(v string) bool {
@@ -47,9 +51,19 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.PikGateway) error {
 	enableWrites := c.EnableWrites || envTruthy(os.Getenv("PIK_MCP_ENABLE_WRITES"))
 	// In OAuth mode, write tools are always registered and gated per-user by
 	// each user's chosen OAuth scope ("read" vs "read write").
-	server := NewServerWithOptions(gateway, ServerOptions{
+	server, subs := newServerWithHub(gateway, ServerOptions{
 		EnableWrites: enableWrites || c.OAuth,
 	})
+
+	if c.WatchInterval < 0 {
+		return errors.New("--watch-interval cannot be negative")
+	}
+	if c.WatchInterval > 0 && (!c.OAuth || c.HTTP == "") {
+		return errors.New("--watch-interval requires --http and --oauth (for a single user, use `pik watch service install`)")
+	}
+	if c.WatchAllowPrivateWebhooks && c.WatchInterval == 0 {
+		return errors.New("--watch-allow-private-webhooks requires --watch-interval")
+	}
 
 	if c.HTTP == "" {
 		if c.Tunnel || c.OAuth {
@@ -166,6 +180,28 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.PikGateway) error {
 		<-ctx.Done()
 		srv.Shutdown(context.Background()) //nolint:errcheck // shutdown on cancellation
 	}()
+
+	if c.WatchInterval > 0 {
+		dir, err := mcpConfigDir()
+		if err != nil {
+			return err
+		}
+		scheduler, err := newWatchScheduler(gateway, watchSchedulerOptions{
+			Interval:             c.WatchInterval,
+			UsersDir:             filepath.Join(dir, "users"),
+			AllowPrivateWebhooks: c.WatchAllowPrivateWebhooks,
+			Log:                  os.Stderr,
+			notify:               subs.NotifyWatchUpdated,
+		})
+		if err != nil {
+			return err
+		}
+		go scheduler.Run(ctx)
+		fmt.Fprintf(os.Stderr, "mcp: watch scheduler enabled, running all users' watches every %s\n", c.WatchInterval)
+		if c.WatchAllowPrivateWebhooks {
+			fmt.Fprintln(os.Stderr, "mcp: warning: scheduled webhooks may reach private and loopback addresses")
+		}
+	}
 
 	fmt.Fprintf(os.Stderr, "mcp: listening on %s\n", c.HTTP)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {

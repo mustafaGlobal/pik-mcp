@@ -40,15 +40,32 @@ func DefaultWatchPath() (string, error) {
 }
 
 // WatchStore persists named watches and their last-seen listing snapshots.
+//
+// Every WatchStore for the same file shares one process-wide mutex, so a
+// background scheduler run and a concurrent tool call on the same user's
+// watches.json serialize their read-modify-write cycles instead of losing
+// each other's updates.
 type WatchStore struct {
-	mu      sync.Mutex
+	mu      *sync.Mutex
 	path    string
 	history *WatchHistoryStore
 }
 
+// watchStoreLocks maps a cleaned absolute watches.json path to its mutex.
+var watchStoreLocks sync.Map
+
+func watchStoreLock(path string) *sync.Mutex {
+	key := filepath.Clean(path)
+	if abs, err := filepath.Abs(key); err == nil {
+		key = abs
+	}
+	mu, _ := watchStoreLocks.LoadOrStore(key, &sync.Mutex{})
+	return mu.(*sync.Mutex)
+}
+
 // NewWatchStore creates a WatchStore backed by path.
 func NewWatchStore(path string) *WatchStore {
-	return &WatchStore{path: path}
+	return &WatchStore{mu: watchStoreLock(path), path: path}
 }
 
 // DefaultWatchStore creates a WatchStore using DefaultWatchPath.
@@ -57,7 +74,7 @@ func DefaultWatchStore() (*WatchStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &WatchStore{path: p}, nil
+	return NewWatchStore(p), nil
 }
 
 // Path returns the backing file path.
