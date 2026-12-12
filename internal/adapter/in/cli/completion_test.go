@@ -22,6 +22,8 @@ func TestCompletionScripts(t *testing.T) {
 		{"bash", "_pik_completions"},
 		{"zsh", "#compdef pik"},
 		{"fish", "__pik_complete"},
+		{"powershell", "Register-ArgumentCompleter -Native -CommandName 'pik', 'pik.exe'"},
+		{"pwsh", "pik __complete powershell @prior ('cur:' + $wordToComplete)"},
 	} {
 		t.Run(tc.shell, func(t *testing.T) {
 			var out bytes.Buffer
@@ -190,4 +192,53 @@ func TestDynamicCompletions(t *testing.T) {
 		t.Errorf("watch service install --interval unexpected:\n%s", watchSvcIntervals)
 	}
 	_ = domain.SchemaVersion
+}
+
+func TestPowerShellCompletionScriptShape(t *testing.T) {
+	for _, want := range []string{
+		"param($wordToComplete, $commandAst, $cursorPosition)",
+		"[System.Management.Automation.CompletionResult]::new(",
+		"$line -split \"`t\", 2",
+		"Invoke-Expression",
+	} {
+		if !strings.Contains(powershellCompletionScript, want) {
+			t.Errorf("powershell script missing %q", want)
+		}
+	}
+	if !strings.Contains(powershellCompletionScript, "'"+powershellCurMarker+"'") {
+		t.Errorf("powershell script does not prefix the current word with %q", powershellCurMarker)
+	}
+	if strings.Contains(powershellCompletionScript, "\r") {
+		t.Error("powershell script contains carriage returns")
+	}
+}
+
+func TestDynamicCompletionsPowerShell(t *testing.T) {
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
+	gw := &fakeGateway{}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+		deny string
+	}{
+		{"empty word lists commands with descriptions", []string{"cur:"}, "watch\t", ""},
+		{"marker stripped before prefix match", []string{"cur:wa"}, "watch\t", "auth\t"},
+		{"subcommand of watch", []string{"watch", "cur:se"}, "service\t", ""},
+		{"word without marker still works", []string{"wa"}, "watch\t", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			args := append([]string{"pik", "__complete", "powershell"}, tc.args...)
+			if code := Run(context.Background(), args, gw, &out); code != 0 {
+				t.Fatalf("__complete exited %d: %s", code, out.String())
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("output missing %q:\n%s", tc.want, out.String())
+			}
+			if tc.deny != "" && strings.Contains(out.String(), tc.deny) {
+				t.Fatalf("output unexpectedly contains %q:\n%s", tc.deny, out.String())
+			}
+		})
+	}
 }

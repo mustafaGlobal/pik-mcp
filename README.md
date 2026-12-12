@@ -36,6 +36,7 @@ pik update             # Download, verify SHA-256 against checksums.txt, and ato
 source <(pik completion bash)
 source <(pik completion zsh)
 pik completion fish | source
+pik completion powershell | Out-String | Invoke-Expression   # PowerShell (add to $PROFILE)
 ```
 
 ---
@@ -148,7 +149,7 @@ pik watch history 80511083
 pik watch history tuzla-cars --since 30d
 pik watch prune --older-than 90d
 
-# Install as a user-level background daemon (systemd on Linux, launchd on macOS)
+# Install as a user-level background daemon (systemd on Linux, launchd on macOS, Task Scheduler on Windows)
 pik watch service install --interval 15m --webhook https://ntfy.sh/my-pik-alerts
 pik watch service status
 pik watch service logs --follow

@@ -923,7 +923,7 @@ func (d *launchdWatchServiceDriver) Remove(ctx context.Context, env *watchServic
 	return res, nil
 }
 
-// --- Windows / unsupported OS fallback driver ---
+// --- unsupported OS fallback driver ---
 
 type fallbackWatchServiceDriver struct {
 	goos string
@@ -948,8 +948,8 @@ func (d *fallbackWatchServiceDriver) Install(_ context.Context, _ *watchServiceE
 		Interval: formatSystemdDuration(cfg.Interval),
 		Commands: []string{cmd},
 		Notes: []string{
-			"automatic user service installation is supported on Linux (systemd) and macOS (launchd)",
-			"use the generated Task Scheduler command above on Windows, or configure cron on other Unix systems",
+			"automatic user service installation is supported on Linux (systemd), macOS (launchd) and Windows (Task Scheduler)",
+			"on other systems, schedule `pik watch run --all` with cron; the Task Scheduler command above is for reference",
 		},
 	}, nil
 }
@@ -964,7 +964,7 @@ func (d *fallbackWatchServiceDriver) Status(_ context.Context, _ *watchServiceEn
 }
 
 func (d *fallbackWatchServiceDriver) Logs(_ context.Context, _ *watchServiceEnv, out io.Writer, _ bool, _ int) error {
-	fmt.Fprintf(out, "Background service log tailing is supported on Linux (systemd) and macOS (launchd).\nOn Windows, inspect Task Scheduler history for task %q.\n", watchWindowsTaskName)
+	fmt.Fprintln(out, "Background service log tailing is supported on Linux (systemd), macOS (launchd) and Windows (Task Scheduler).")
 	return nil
 }
 
@@ -1015,8 +1015,14 @@ func writeTailLines(out io.Writer, path string, n int) error {
 	ring := make([]string, 0, n)
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	first := true
 	for scanner.Scan() {
 		line := scanner.Text()
+		if first {
+			// Logs written by Windows PowerShell start with a UTF-8 BOM.
+			line = strings.TrimPrefix(line, "\ufeff")
+			first = false
+		}
 		if len(ring) < n {
 			ring = append(ring, line)
 		} else {

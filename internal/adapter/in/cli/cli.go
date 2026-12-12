@@ -47,7 +47,7 @@ type CLI struct {
 	Login      LoginCmd      `cmd:"" help:"Sign in to PIK interactively and save token to auth.json."`
 	Logout     LogoutCmd     `cmd:"" help:"Sign out and remove the saved PIK token."`
 	Auth       AuthCmd       `cmd:"" help:"Inspect PIK authentication status."`
-	Completion CompletionCmd `cmd:"" help:"Generate shell completion scripts (bash, zsh, fish)."`
+	Completion CompletionCmd `cmd:"" help:"Generate shell completion scripts (bash, zsh, fish, powershell)."`
 	Complete   CompleteCmd   `cmd:"" name:"__complete" hidden:"" passthrough:"" help:"Internal dynamic shell completion helper."`
 	Version    VersionCmd    `cmd:"" help:"Print build version, commit, and build date."`
 	Update     UpdateCmd     `cmd:"" help:"Check for updates or self-update the pik binary from GitHub Releases."`

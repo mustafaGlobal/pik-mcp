@@ -113,7 +113,7 @@ pik watch prune --older-than 90d
 pik watch rm tuzla-cars
 ```
 
-### Managed Background Service (`systemd` / `launchd`)
+### Managed Background Service (`systemd` / `launchd` / Task Scheduler)
 
 Install a user-level background service so watches run continuously without keeping a terminal open:
 
@@ -131,6 +131,23 @@ pik watch service remove
 ```
 
 Supported webhook formats (`--webhook-format`): `auto`, `json`, `ntfy`, `discord`, `telegram`.
+
+On Windows, `install` registers a per-user Task Scheduler task named `PikWatch` (no administrator rights, no stored password; it runs while you are signed in). It writes two files under the PIK config directory (`%AppData%\pik` by default): `service\pik-watch.xml`, the task definition, and `service\pik-watch.ps1`, a PowerShell wrapper that runs `pik watch run --all` and appends its output to `logs\pik-watch.log`. `--dry-run` prints both files and the `schtasks /Create` command without touching the system. `status` reads `schtasks /Query`, `logs --follow` uses `Get-Content -Wait`, and `remove` deletes the task and both files. `--desktop` and `--exec` rely on `notify-send` and `sh`, which Windows lacks unless you install them (for example with Git for Windows); `install` warns when they are missing.
+
+### Shell completion
+
+```bash
+source <(pik completion bash)
+source <(pik completion zsh)
+pik completion fish | source
+```
+
+```powershell
+# Current session; add the same line to $PROFILE to keep it
+pik completion powershell | Out-String | Invoke-Expression
+```
+
+`pwsh` is accepted as an alias of `powershell`. Every script asks `pik __complete` for candidates, so completions for saved watches and profiles stay current; zsh, fish and PowerShell also show each candidate's description.
 
 ---
 

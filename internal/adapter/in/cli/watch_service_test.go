@@ -418,26 +418,24 @@ func TestWatchServiceLaunchdLifecycleAndPermissions(t *testing.T) {
 	}
 }
 
-func TestWatchServiceWindowsFallback(t *testing.T) {
+func TestWatchServiceOtherOSFallback(t *testing.T) {
 	tmp := t.TempDir()
 	withWatchServiceEnv(t, &watchServiceEnv{
 		homeDir:      tmp,
 		pikConfigDir: filepath.Join(tmp, "pik-cfg"),
-		executable:   func() (string, error) { return `C:\Program Files\pik\pik.exe`, nil },
-		driver:       &fallbackWatchServiceDriver{goos: "windows"},
+		executable:   func() (string, error) { return "/usr/local/bin/pik", nil },
+		driver:       &fallbackWatchServiceDriver{goos: "freebsd"},
 		errOut:       io.Discard,
 	})
 
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"pik", "watch", "service", "install",
-		"--interval", "20m",
-		"--webhook", "https://ntfy.sh/win-alerts",
+		"pik", "watch", "service", "install", "--interval", "20m",
 	}, &fakeGateway{}, &out)
 	if code != 0 {
-		t.Fatalf("windows fallback install exited %d: %s", code, out.String())
+		t.Fatalf("fallback install exited %d: %s", code, out.String())
 	}
-	if !strings.Contains(out.String(), `schtasks /Create /SC MINUTE /MO 20 /TN "PikWatch"`) {
-		t.Fatalf("expected schtasks snippet, got:\n%s", out.String())
+	if !strings.Contains(out.String(), "does not support automatic service installation") {
+		t.Fatalf("expected manual fallback output, got:\n%s", out.String())
 	}
 }

@@ -13,9 +13,10 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
-// CompletionCmd generates shell completion scripts for bash, zsh, or fish.
+// CompletionCmd generates shell completion scripts for bash, zsh, fish, or
+// PowerShell.
 type CompletionCmd struct {
-	Shell string `arg:"" enum:"bash,zsh,fish" help:"Target shell: bash, zsh, or fish."`
+	Shell string `arg:"" enum:"bash,zsh,fish,powershell,pwsh" help:"Target shell: bash, zsh, fish, or powershell (pwsh)."`
 }
 
 func (c *CompletionCmd) Run(out io.Writer) error {
@@ -29,8 +30,11 @@ func (c *CompletionCmd) Run(out io.Writer) error {
 	case "fish":
 		_, err := io.WriteString(out, fishCompletionScript)
 		return err
+	case "powershell", "pwsh":
+		_, err := io.WriteString(out, powershellCompletionScript)
+		return err
 	default:
-		return fmt.Errorf("unsupported shell %q (use bash, zsh, or fish)", c.Shell)
+		return fmt.Errorf("unsupported shell %q (use bash, zsh, fish, or powershell)", c.Shell)
 	}
 }
 
@@ -48,11 +52,16 @@ func (c *CompleteCmd) Run(_ context.Context, k *kong.Kong, gateway port.PikGatew
 	tokens := c.Args[1:]
 	prior := tokens[:len(tokens)-1]
 	cur := tokens[len(tokens)-1]
+	if shell == "powershell" {
+		// Windows PowerShell 5.1 drops empty native arguments, so the
+		// PowerShell script prefixes the current word with a marker.
+		cur = strings.TrimPrefix(cur, powershellCurMarker)
+	}
 
 	items := completeTokens(k.Model, gateway, prior, cur)
 	for _, item := range items {
 		switch shell {
-		case "zsh", "fish":
+		case "zsh", "fish", "powershell":
 			if item.Description != "" {
 				fmt.Fprintf(out, "%s\t%s\n", item.Value, sanitizeDesc(item.Description))
 			} else {
@@ -159,7 +168,7 @@ func completeTokens(app *kong.Application, gateway port.PikGateway, prior []stri
 		}
 	}
 
-	// Enum values on the active positional argument (e.g. `pik completion bash|zsh|fish`).
+	// Enum values on the active positional argument (e.g. `pik completion bash|zsh|fish|powershell`).
 	if positionalIdx < len(node.Positional) {
 		pos := node.Positional[positionalIdx]
 		if pos.Enum != "" {
@@ -510,4 +519,46 @@ function __pik_complete
 end
 
 complete -c pik -f -a '(__pik_complete)'
+`
+
+// powershellCurMarker prefixes the word being completed in the PowerShell
+// script so an empty word survives Windows PowerShell 5.1's native argument
+// passing.
+const powershellCurMarker = "cur:"
+
+const powershellCompletionScript = `# PowerShell completion for pik
+# Load it in the current session:
+#     pik completion powershell | Out-String | Invoke-Expression
+# Or add that line to $PROFILE to load it in every session.
+
+Register-ArgumentCompleter -Native -CommandName 'pik', 'pik.exe' -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+
+    $prior = @()
+    $elements = @($commandAst.CommandElements)
+    for ($i = 1; $i -lt $elements.Count; $i++) {
+        $element = $elements[$i]
+        if ($element.Extent.EndOffset -gt $cursorPosition) { break }
+        if ($wordToComplete -ne '' -and $element.Extent.EndOffset -eq $cursorPosition) { break }
+        if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+            $prior += $element.Value
+        } else {
+            $prior += $element.Extent.Text
+        }
+    }
+
+    $lines = & pik __complete powershell @prior ('cur:' + $wordToComplete) 2>$null
+    foreach ($line in @($lines)) {
+        if ([string]::IsNullOrEmpty($line)) { continue }
+        $parts = $line -split "` + "`" + `t", 2
+        $value = $parts[0]
+        $tooltip = $value
+        if ($parts.Count -gt 1 -and $parts[1]) { $tooltip = $parts[1] }
+        if ($value.StartsWith($wordToComplete, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $text = $value
+            if ($value -match '[\s''"$` + "`" + `@#;,(){}|&<>]') { $text = "'" + ($value -replace "'", "''") + "'" }
+            [System.Management.Automation.CompletionResult]::new($text, $value, 'ParameterValue', $tooltip)
+        }
+    }
+}
 `
