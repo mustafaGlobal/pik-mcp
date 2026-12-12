@@ -44,6 +44,7 @@ type CLI struct {
 	Reviews    ReviewsCmd    `cmd:"" help:"List public seller and buyer reviews (dojmovi) for a PIK username."`
 	Orders     OrdersCmd     `cmd:"" help:"List, inspect, accept, or cancel OLX Delivery (Brza dostava) orders."`
 	Credits    CreditsCmd    `cmd:"" help:"Inspect PIK credit transaction history."`
+	Promotions PromotionsCmd `cmd:"" help:"List your active, scheduled, or finished promotions (sponsorships)."`
 	Login      LoginCmd      `cmd:"" help:"Sign in to PIK interactively and save token to auth.json."`
 	Logout     LogoutCmd     `cmd:"" help:"Sign out and remove the saved PIK token."`
 	Auth       AuthCmd       `cmd:"" help:"Inspect PIK authentication status."`
@@ -61,7 +62,7 @@ var commands = map[string]bool{
 	"categories": true, "locations": true,
 	"cities": true, "brands": true, "models": true, "seller": true,
 	"me": true, "my-listings": true, "limits": true, "listings": true,
-	"messages": true, "questions": true, "favorites": true, "following": true, "reviews": true, "orders": true, "credits": true,
+	"messages": true, "questions": true, "favorites": true, "following": true, "reviews": true, "orders": true, "credits": true, "promotions": true,
 	"login": true, "logout": true, "auth": true,
 	"completion": true, "__complete": true,
 	"version": true, "update": true,

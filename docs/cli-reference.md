@@ -185,6 +185,18 @@ pik listings auto-refresh --interval 4h --min-age 48h --window 08:00-21:00 --web
 
 ---
 
+## Promotion History (`Promocije`)
+
+Read-only view of sponsorships you already bought; it never buys, renews, or cancels anything (use `pik listings sponsor` for that).
+
+```bash
+pik promotions list                                # active promotions (default state)
+pik promotions list --state scheduled              # bought, not started yet
+pik promotions list --state finished --page 2      # history; --json / --jsonl
+```
+
+---
+
 ## Multi-Account Profiles
 
 ```bash

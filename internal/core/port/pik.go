@@ -373,6 +373,21 @@ func AsOrdersGateway(gateway PikGateway) (PikOrdersGateway, bool) {
 	return og, ok
 }
 
+// PikPromotionsGateway is an optional outbound port covering the
+// authenticated user's sponsorships ("Promocije"): active, scheduled, and
+// finished. It is read-only; buying a sponsorship stays on PikWriteGateway.
+type PikPromotionsGateway interface {
+	// ListPromotions returns one page of promotions in state "active",
+	// "scheduled", or "finished".
+	ListPromotions(ctx context.Context, state string, page int) (domain.PromotionsPage, error)
+}
+
+// AsPromotionsGateway returns gateway as PikPromotionsGateway when supported.
+func AsPromotionsGateway(gateway PikGateway) (PikPromotionsGateway, bool) {
+	pg, ok := gateway.(PikPromotionsGateway)
+	return pg, ok
+}
+
 // PikAnalyticsGateway is an optional outbound port covering authenticated
 // per-listing engagement analytics and PIK credit ledger transaction history.
 type PikAnalyticsGateway interface {
