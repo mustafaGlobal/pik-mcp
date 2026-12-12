@@ -447,6 +447,53 @@ func (c *Client) Login(ctx context.Context, username, password, deviceName strin
 	}, nil
 }
 
+// LoginWithToken implements port.PikTokenLoginGateway. The token is verified
+// with GET /me first (nothing is written when PIK rejects it), then saved to
+// the active profile's auth.json (0600) and used for the rest of the process.
+// An optional leading "Bearer " prefix is stripped by VerifyToken; the stored
+// value is the bare token so later requests send exactly one prefix.
+func (c *Client) LoginWithToken(ctx context.Context, token string) (domain.AuthStatus, error) {
+	token = strings.TrimSpace(token)
+	if len(token) >= 7 && strings.EqualFold(token[:7], "bearer ") {
+		token = strings.TrimSpace(token[7:])
+	}
+	if token == "" || strings.EqualFold(token, "bearer") {
+		return domain.AuthStatus{}, fmt.Errorf("token is required")
+	}
+	profile, err := c.VerifyToken(ctx, token)
+	if err != nil {
+		return domain.AuthStatus{}, fmt.Errorf("verify token: %w", err)
+	}
+	if profile.ID <= 0 && strings.TrimSpace(profile.Username) == "" {
+		return domain.AuthStatus{}, fmt.Errorf("verify token: GET /me returned no account profile")
+	}
+
+	resolvedUser := strings.TrimSpace(profile.Username)
+	now := time.Now().UTC()
+	path, activeProfile, err := c.authFilePath()
+	if err != nil {
+		return domain.AuthStatus{}, err
+	}
+	if err := writeAuthFile(path, storedAuth{
+		Token:    token,
+		Username: resolvedUser,
+		SavedAt:  now,
+	}); err != nil {
+		return domain.AuthStatus{}, err
+	}
+	c.auth.setMemory(token, domain.AuthSourceMemory, resolvedUser, &now)
+
+	return domain.AuthStatus{
+		Authenticated: true,
+		Source:        domain.AuthSourceMemory,
+		ActiveProfile: activeProfile,
+		Username:      resolvedUser,
+		ConfigPath:    path,
+		SavedAt:       &now,
+		Profile:       &profile,
+	}, nil
+}
+
 // Logout implements port.PikAuthGateway.
 func (c *Client) Logout(ctx context.Context) error {
 	_ = ctx

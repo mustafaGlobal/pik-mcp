@@ -28,6 +28,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 const (
@@ -397,12 +398,23 @@ func wantsRememberCredentials(r *http.Request) bool {
 	return v == "1" || v == "true" || v == "yes" || v == "on"
 }
 
-func normalizeBearerToken(raw string) string {
-	tok := strings.TrimSpace(raw)
-	if len(tok) >= 7 && strings.EqualFold(tok[:7], "bearer ") {
-		tok = strings.TrimSpace(tok[7:])
+// tokenErrorMessage turns a token format or verification error into the
+// consent page's message. token is redacted from any echoed upstream detail.
+func tokenErrorMessage(err error, token string) string {
+	te := service.ExplainTokenError(err, token)
+	if te == nil {
+		return ""
 	}
-	return tok
+	msg := te.Message
+	switch te.Problem {
+	case service.TokenProblemMissing:
+		msg = "Paste your PIK token. Open \u201cHow to find your PIK token\u201d below for the steps."
+	case service.TokenProblemMalformed, service.TokenProblemRejected:
+		msg += ". See \u201cHow to find your PIK token\u201d below."
+	default:
+		msg += "."
+	}
+	return msg
 }
 
 func requestedAuthMode(r *http.Request) string {
@@ -439,24 +451,26 @@ func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, e
 		}
 
 		if requestedAuthMode(r) == authModeToken {
-			tok := normalizeBearerToken(r.FormValue("pik_token"))
-			if tok == "" {
-				o.consentPage(w, r, "PIK bearer token is required")
-				return "", nil
-			}
 			if o.tokenVerifier == nil || o.users == nil {
 				o.consentPage(w, r, "PIK token sign-in is not configured on this server")
 				return "", nil
 			}
+			// Reject values that cannot be a token before calling PIK, and
+			// never echo the submitted token back into the page.
+			tok, err := service.NormalizePikToken(r.FormValue("pik_token"))
+			if err != nil {
+				o.consentPage(w, r, tokenErrorMessage(err, ""))
+				return "", nil
+			}
 			profile, err := o.tokenVerifier.VerifyToken(r.Context(), tok)
 			if err != nil {
-				o.consentPage(w, r, "PIK token verification failed: "+err.Error())
+				o.consentPage(w, r, tokenErrorMessage(err, tok))
 				return "", nil
 			}
 			resolvedUser := strings.TrimSpace(profile.Username)
 			resolvedEmail := strings.ToLower(strings.TrimSpace(profile.Email))
 			if profile.ID <= 0 && resolvedUser == "" {
-				o.consentPage(w, r, "PIK token did not return a valid account profile")
+				o.consentPage(w, r, "PIK accepted the token but did not return an account profile, so this session cannot be tied to a PIK user. Try a fresh token, or sign in with a password.")
 				return "", nil
 			}
 			userID := deriveMultiUserID(profile, resolvedUser)
@@ -772,6 +786,8 @@ body {
   padding-left: 1.15rem;
 }
 .token-help li { margin-bottom: 0.3rem; }
+.token-intro { margin: -0.35rem 0 0.6rem; font-size: 0.8rem; color: var(--muted); }
+.token-note { margin: 0.4rem 0 0; font-size: 0.78rem; color: var(--muted); }
 .token-help code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.75rem; }
 .field { margin-bottom: 0.95rem; }
 .field label {
@@ -1005,13 +1021,16 @@ body {
         </div>
       </div>
 
-      <details class="token-help">
+      <p class="token-intro">For accounts created with Google or Facebook. PIK checks the token before anything is saved.</p>
+      <details class="token-help"{{if eq .AuthMode "token"}}{{if .Error}} open{{end}}{{end}}>
         <summary>How to find your PIK token</summary>
         <ol>
-          <li>Sign in to <code>olx.ba</code> in your browser (including via Google or Facebook).</li>
-          <li>Open DevTools (<code>F12</code>) &rarr; <strong>Network</strong> &rarr; click any <code>api.olx.ba</code> request and copy the <code>Authorization: Bearer &hellip;</code> header value (or copy the token from your local CLI <code>auth.json</code>).</li>
-          <li>Paste it above (with or without the <code>Bearer </code> prefix).</li>
+          <li>Sign in to <code>olx.ba</code> in your browser (Google or Facebook sign-in works).</li>
+          <li>Press <code>F12</code> to open the developer tools, choose the <strong>Network</strong> tab and reload the page.</li>
+          <li>Click any request to <code>api.olx.ba</code> and copy the value of its <code>Authorization: Bearer &hellip;</code> request header.</li>
+          <li>Paste it above, with or without <code>Bearer </code>. If you use the <code>pik</code> CLI, <code>pik login --token</code> saves the same token locally.</li>
         </ol>
+        <p class="token-note">The token stops working when you sign out on olx.ba. If it is rejected, sign in again and copy a fresh one.</p>
       </details>
     </div>
     {{end}}

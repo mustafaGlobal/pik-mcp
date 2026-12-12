@@ -15,6 +15,7 @@ import (
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // Injectable terminal hooks so CLI auth tests do not require a real PTY.
@@ -26,22 +27,40 @@ var (
 )
 
 // LoginCmd authenticates interactively with PIK and saves the bearer token
-// to auth.json (0600). Passwords are never accepted as CLI flags.
+// to auth.json (0600). Passwords and tokens are never accepted as CLI flag
+// values, so they cannot end up in shell history or process listings.
 type LoginCmd struct {
 	HTTPFlags  `embed:""`
 	Username   string `name:"username" short:"u" help:"PIK username or email (prompted if omitted)."`
 	DeviceName string `name:"device-name" default:"pik-mcp" help:"Device name recorded with PIK."`
+	Token      bool   `name:"token" help:"Sign in with an existing PIK bearer token instead of a password (for accounts created with Google or Facebook). The token is read from a hidden prompt, or from stdin when piped, and checked against GET /me before it is saved."`
 	JSON       bool   `name:"json" help:"Emit JSON output."`
 }
 
+// tokenLoginHelp explains where to find a PIK token. It is printed before
+// the hidden prompt and with token errors, and never contains a token.
+const tokenLoginHelp = `To find your PIK token:
+  1. Sign in to olx.ba in your browser (Google or Facebook sign-in works).
+  2. Open the developer tools (F12), then the Network tab, and reload the page.
+  3. Click any request to api.olx.ba and copy the value of its
+     "Authorization: Bearer ..." request header.
+Paste it with or without the "Bearer " prefix. The token stops working when
+you sign out on olx.ba, so sign in again and copy a fresh one if it is rejected.`
+
+// maxTokenInputBytes bounds how much piped stdin is read for --token.
+const maxTokenInputBytes = 16 * 1024
+
 func (c *LoginCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
+	if c.Token {
+		return c.runTokenLogin(ctx, gateway, out)
+	}
 	ag, ok := port.AsAuthGateway(gateway)
 	if !ok {
 		return fmt.Errorf("gateway does not support authentication")
 	}
 	if !isTermFn() {
-		return errors.New("pik login requires an interactive terminal (TTY); for non-interactive use, set PIK_TOKEN or PIK_USERNAME + PIK_PASSWORD")
+		return errors.New("pik login requires an interactive terminal (TTY); for non-interactive use, pipe a token into `pik login --token`, or set PIK_TOKEN or PIK_USERNAME + PIK_PASSWORD")
 	}
 
 	username := strings.TrimSpace(c.Username)
@@ -74,13 +93,80 @@ func (c *LoginCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writ
 		return err
 	}
 
-	if c.JSON {
+	return writeLoginResult(out, status, c.JSON)
+}
+
+// runTokenLogin implements `pik login --token`: it reads the token without
+// echoing it, rejects values that cannot be a token before any HTTP call,
+// verifies it against GET /me, and saves it to the active profile.
+func (c *LoginCmd) runTokenLogin(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
+	if strings.TrimSpace(c.Username) != "" {
+		return errors.New("--token and --username cannot be used together: a token already identifies the account")
+	}
+	tg, ok := port.AsTokenLoginGateway(gateway)
+	if !ok {
+		return fmt.Errorf("gateway does not support token sign-in")
+	}
+
+	var raw string
+	if isTermFn() {
+		fmt.Fprintln(authStderr, tokenLoginHelp)
+		fmt.Fprintln(authStderr)
+		fmt.Fprint(authStderr, "PIK token (input hidden): ")
+		tokBytes, err := readPassFn()
+		fmt.Fprintln(authStderr)
+		if err != nil {
+			return fmt.Errorf("reading token: %w", err)
+		}
+		raw = string(tokBytes)
+	} else {
+		data, err := io.ReadAll(io.LimitReader(authStdin, maxTokenInputBytes+1))
+		if err != nil {
+			return fmt.Errorf("reading token from stdin: %w", err)
+		}
+		if len(data) > maxTokenInputBytes {
+			return fmt.Errorf("token input on stdin is larger than %d bytes; pipe only the token", maxTokenInputBytes)
+		}
+		raw = strings.TrimSpace(string(data))
+		if strings.ContainsAny(raw, "\r\n") {
+			return errors.New("token input on stdin has more than one line; pipe only the token")
+		}
+	}
+
+	tok, err := service.NormalizePikToken(raw)
+	if err != nil {
+		if te := service.ExplainTokenError(err, ""); te != nil && te.Problem == service.TokenProblemMissing {
+			return fmt.Errorf("%s\n\n%s", te.Message, tokenLoginHelp)
+		}
+		return err
+	}
+
+	status, err := tg.LoginWithToken(ctx, tok)
+	if err != nil {
+		te := service.ExplainTokenError(err, tok)
+		if te.Problem == service.TokenProblemRejected {
+			return fmt.Errorf("%w\n\n%s", te, tokenLoginHelp)
+		}
+		return te
+	}
+	return writeLoginResult(out, status, c.JSON)
+}
+
+func writeLoginResult(out io.Writer, status domain.AuthStatus, asJSON bool) error {
+	if asJSON {
 		return writeJSONLine(out, status)
 	}
+	who := status.Username
+	if who == "" && status.Profile != nil && status.Profile.ID > 0 {
+		who = fmt.Sprintf("account ID %d", status.Profile.ID)
+	}
+	if who == "" {
+		who = "(unknown user)"
+	}
 	if status.ActiveProfile != "" && status.ActiveProfile != "default" {
-		fmt.Fprintf(out, "Logged in as %s (profile: %s)\n", status.Username, status.ActiveProfile)
+		fmt.Fprintf(out, "Logged in as %s (profile: %s)\n", who, status.ActiveProfile)
 	} else {
-		fmt.Fprintf(out, "Logged in as %s\n", status.Username)
+		fmt.Fprintf(out, "Logged in as %s\n", who)
 	}
 	if status.ConfigPath != "" {
 		fmt.Fprintf(out, "Token saved to %s (mode 0600)\n", status.ConfigPath)

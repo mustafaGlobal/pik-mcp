@@ -163,6 +163,7 @@ Public search, analytics, and taxonomy commands work unauthenticated. Seller com
 # Sign-in, profiles, profile info, inventory, and quotas
 pik login
 pik login --profile shop
+pik login --token                     # Google/Facebook accounts: paste a PIK token (hidden prompt or stdin)
 pik auth status
 pik auth profiles
 pik me

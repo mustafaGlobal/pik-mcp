@@ -422,7 +422,7 @@ func (f *fakeCredentialExchanger) ExchangeCredentials(_ context.Context, usernam
 }
 
 func (f *fakeCredentialExchanger) VerifyToken(_ context.Context, token string) (domain.UserProfile, error) {
-	tok := normalizeBearerToken(token)
+	tok, _ := service.NormalizePikToken(token)
 	for _, acc := range f.accounts {
 		if acc.token == tok {
 			return acc.profile, nil
@@ -821,8 +821,8 @@ func TestOAuthTokenSignInAndSocialHint(t *testing.T) {
 		t.Fatalf("invalid token POST: status %d, want 200", badResp.StatusCode)
 	}
 	badBody := string(badBodyBytes)
-	if !strings.Contains(badBody, "PIK token verification failed") {
-		t.Fatalf("invalid token POST missing verification error message")
+	if !strings.Contains(badBody, "PIK rejected this token") || !strings.Contains(badBody, "copy a fresh token") {
+		t.Fatalf("invalid token POST missing actionable rejection message")
 	}
 	if !strings.Contains(badBody, `name="auth_mode" id="auth_mode" value="token"`) {
 		t.Fatalf("invalid token POST did not preserve token auth_mode")

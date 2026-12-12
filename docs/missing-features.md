@@ -48,4 +48,3 @@ All core MCP protocol primitives are now implemented: 76 tools, 4 built-in promp
 
 - **Windows support:** `pik watch service` only supports Linux (`systemd`) and macOS (`launchd`), falling back to an unsupported manual stub on Windows (`internal/adapter/in/cli/watch_service.go`); `pik completion` supports `bash`, `zsh`, and `fish`, but not PowerShell (`internal/adapter/in/cli/completion.go`). → [Task 18](tasks/18-windows-watch-service-and-powershell-completion.md)
 - **Background watch runner for remote multi-user MCP:** Remote OAuth users get isolated watch storage under `~/.config/pik/users/<user-id>/`, but there is no server-side scheduler to evaluate their watches and deliver alerts automatically. → [Task 19](tasks/19-remote-mcp-watch-scheduler.md)
-- **Social-login auth flow:** Google/Facebook-registered PIK accounts cannot sign in directly via OAuth and must manually supply a PIK bearer token. → [Task 20](tasks/20-social-login-auth-flow.md)

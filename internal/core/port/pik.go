@@ -193,6 +193,20 @@ func AsTokenVerifier(gateway PikGateway) (PikTokenVerifier, bool) {
 	return tv, ok
 }
 
+// PikTokenLoginGateway is an optional outbound port that signs in with an
+// existing PIK bearer token (for accounts created through Google or Facebook,
+// which have no PIK password). Implementations verify the token against
+// GET /me before saving it to the active profile's auth.json (0600).
+type PikTokenLoginGateway interface {
+	LoginWithToken(ctx context.Context, token string) (domain.AuthStatus, error)
+}
+
+// AsTokenLoginGateway returns gateway as PikTokenLoginGateway when supported.
+func AsTokenLoginGateway(gateway PikGateway) (PikTokenLoginGateway, bool) {
+	tg, ok := gateway.(PikTokenLoginGateway)
+	return tg, ok
+}
+
 // ProfileConfigurable is implemented by gateways that support switching the
 // active authentication profile (e.g. via --profile or PIK_PROFILE).
 type ProfileConfigurable interface {

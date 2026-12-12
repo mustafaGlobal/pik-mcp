@@ -196,3 +196,17 @@ pik logout --profile shop
 ```
 
 Default credentials live in `~/.config/pik/auth.json` (`0600`); named profiles live in `~/.config/pik/profiles/<name>.json` (`0600`). Raw passwords are never written to disk.
+
+### Google or Facebook accounts (`pik login --token`)
+
+Accounts created on olx.ba with Google or Facebook have no PIK password, so sign in with a PIK bearer token instead:
+
+```bash
+pik login --token                          # hidden prompt with step-by-step help
+pik login --token --profile shop           # save to profiles/shop.json
+pbpaste | pik login --token                # or pipe the token in (one line)
+```
+
+To find the token, sign in to olx.ba in the browser, open the developer tools (F12) → **Network**, reload, click any request to `api.olx.ba` and copy its `Authorization: Bearer …` header. The token may be pasted with or without `Bearer ` (a whole `Authorization:` header line also works). `pik` rejects values that cannot be a token (spaces, several lines, non-ASCII) before calling PIK, checks the rest with `GET /me`, and only then saves it (`0600`). The token is never accepted as a flag value and never printed. If PIK rejects it, the token has expired or was revoked (signing out on olx.ba revokes it): sign in again and copy a fresh one.
+
+There is no browser sign-in (`pik login --browser`): olx.ba's Google and Facebook buttons run a server-side OAuth flow whose redirect URI is fixed to `api.olx.ba`, so a local CLI cannot receive the result.
