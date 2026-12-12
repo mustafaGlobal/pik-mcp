@@ -373,6 +373,27 @@ func AsOrdersGateway(gateway PikGateway) (PikOrdersGateway, bool) {
 	return og, ok
 }
 
+// PikOffersGateway is an optional outbound port covering OLX.ba price offers
+// ("Ponude"). OLX scopes offers to a buyer-seller conversation, so every call
+// is keyed by conversation ID.
+type PikOffersGateway interface {
+	// ListOffers returns the offers known for one conversation via
+	// GET /conversations/:id/offer.
+	ListOffers(ctx context.Context, conversationID int) (domain.ConversationOffers, error)
+	// SendOffer submits a binding price offer inside a conversation.
+	SendOffer(ctx context.Context, input domain.CreateOfferInput) (domain.OfferMutationResult, error)
+	// AcceptOffer accepts the pending offer of a conversation.
+	AcceptOffer(ctx context.Context, conversationID int) (domain.OfferMutationResult, error)
+	// DeclineOffer declines the pending offer of a conversation.
+	DeclineOffer(ctx context.Context, conversationID int) (domain.OfferMutationResult, error)
+}
+
+// AsOffersGateway returns gateway as PikOffersGateway when supported.
+func AsOffersGateway(gateway PikGateway) (PikOffersGateway, bool) {
+	og, ok := gateway.(PikOffersGateway)
+	return og, ok
+}
+
 // PikAnalyticsGateway is an optional outbound port covering authenticated
 // per-listing engagement analytics and PIK credit ledger transaction history.
 type PikAnalyticsGateway interface {

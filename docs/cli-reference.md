@@ -185,6 +185,19 @@ pik listings auto-refresh --interval 4h --min-age 48h --window 08:00-21:00 --web
 
 ---
 
+## Price Offers (`Ponude`)
+
+OLX.ba attaches price offers to a buyer-seller conversation, so every command takes a conversation ID (find it with `pik messages list`). Sending, accepting, and declining are binding toward the other user and require `--yes`.
+
+```bash
+pik offers list <conversation-id>                 # --json / --jsonl; status is pending|accepted|declined|expired|cancelled|unknown
+pik offers send <conversation-id> --price 120 --yes
+pik offers accept <conversation-id> --yes
+pik offers decline <conversation-id> --yes        # alias: pik offers reject
+```
+
+---
+
 ## Multi-Account Profiles
 
 ```bash
