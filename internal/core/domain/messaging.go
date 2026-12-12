@@ -51,12 +51,20 @@ type Conversation struct {
 }
 
 // ConversationList is one page of direct message conversations.
+//
+// Questions is only set by the "questions" filter (the Q&A inbox), and
+// Truncated/NextPage only by the "unread" filter, which scans inbox pages.
 type ConversationList struct {
-	Conversations []Conversation `json:"conversations"`
-	Filter        string         `json:"filter,omitempty"`
-	Query         string         `json:"query,omitempty"`
-	Page          int            `json:"page"`
-	HasMore       bool           `json:"has_more"`
+	Conversations []Conversation  `json:"conversations"`
+	Questions     []InboxQuestion `json:"questions,omitempty"`
+	Filter        string          `json:"filter,omitempty"`
+	Query         string          `json:"query,omitempty"`
+	Page          int             `json:"page"`
+	HasMore       bool            `json:"has_more"`
+	NextPage      int             `json:"next_page,omitempty"`
+	ScannedPages  int             `json:"scanned_pages,omitempty"`
+	Truncated     bool            `json:"truncated,omitempty"`
+	Warning       string          `json:"warning,omitempty"`
 }
 
 // DirectMessage represents a single message inside a conversation thread.

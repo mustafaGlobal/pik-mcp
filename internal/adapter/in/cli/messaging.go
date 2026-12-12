@@ -11,18 +11,21 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-// MessagesCmd groups direct messaging subcommands (`pik messages list|read|send`).
+// MessagesCmd groups direct messaging subcommands (`pik messages list|read|send|save|unsave`).
 type MessagesCmd struct {
-	List MessagesListCmd `cmd:"" aliases:"ls" default:"withargs" help:"List direct message conversations."`
-	Read MessagesReadCmd `cmd:"" aliases:"show" help:"Read messages in a conversation thread."`
-	Send MessagesSendCmd `cmd:"" help:"Send a direct message to a PIK user."`
+	List   MessagesListCmd   `cmd:"" aliases:"ls" default:"withargs" help:"List direct message conversations."`
+	Read   MessagesReadCmd   `cmd:"" aliases:"show" help:"Read messages in a conversation thread."`
+	Send   MessagesSendCmd   `cmd:"" help:"Send a direct message to a PIK user."`
+	Save   MessagesSaveCmd   `cmd:"" help:"Save a conversation (Spasi razgovor)."`
+	Unsave MessagesUnsaveCmd `cmd:"" help:"Remove a conversation from your saved conversations."`
 }
 
 // MessagesListCmd lists direct message conversations.
 type MessagesListCmd struct {
 	HTTPFlags `embed:""`
-	Saved     bool   `name:"saved" help:"List saved conversations instead of inbox."`
-	Query     string `name:"query" short:"q" help:"Search conversations by keyword."`
+	Filter    string `name:"filter" default:"inbox" help:"Folder: inbox, saved, unread (scans up to 10 inbox pages), or questions (Q&A inbox)."`
+	Saved     bool   `name:"saved" help:"Shortcut for --filter saved."`
+	Query     string `name:"query" short:"q" help:"Search conversations by keyword (inbox and saved only)."`
 	Page      int    `name:"page" default:"1" help:"Result page (1-based)."`
 	JSON      bool   `name:"json" help:"Emit JSON output."`
 	JSONL     bool   `name:"jsonl" aliases:"ndjson" help:"Emit JSON Lines (one conversation per line)."`
@@ -34,13 +37,26 @@ func (c *MessagesListCmd) Run(ctx context.Context, gateway port.PikGateway, out 
 	if !ok {
 		return fmt.Errorf("gateway does not support direct messaging")
 	}
-	filter := "inbox"
-	if c.Saved {
-		filter = "saved"
-	}
-	list, err := mg.ListConversations(ctx, filter, c.Query, c.Page)
+	filter, err := domain.NormalizeConversationFilter(c.Filter)
 	if err != nil {
 		return err
+	}
+	if c.Saved {
+		if filter != domain.ConversationFilterInbox && filter != domain.ConversationFilterSaved {
+			return fmt.Errorf("--saved cannot be combined with --filter %s", filter)
+		}
+		filter = domain.ConversationFilterSaved
+	}
+	page, err := domain.ValidateConversationPage(c.Page)
+	if err != nil {
+		return err
+	}
+	list, err := mg.ListConversations(ctx, filter, c.Query, page)
+	if err != nil {
+		return err
+	}
+	if list.Filter == domain.ConversationFilterQuestions {
+		return c.writeQuestions(out, list)
 	}
 	if c.JSONL {
 		for _, conv := range list.Conversations {
@@ -53,8 +69,14 @@ func (c *MessagesListCmd) Run(ctx context.Context, gateway port.PikGateway, out 
 	if c.JSON {
 		return writeJSONLine(out, list)
 	}
+	if list.Warning != "" {
+		fmt.Fprintln(out, list.Warning)
+	}
 	if len(list.Conversations) == 0 {
 		fmt.Fprintln(out, "No conversations found.")
+		if list.Truncated {
+			fmt.Fprintf(out, "Scanned %d inbox pages; continue with --page %d\n", list.ScannedPages, list.NextPage)
+		}
 		return nil
 	}
 	for _, conv := range list.Conversations {
@@ -80,9 +102,91 @@ func (c *MessagesListCmd) Run(ctx context.Context, gateway port.PikGateway, out 
 			fmt.Fprintf(out, "    %s\n", snippet)
 		}
 	}
-	if list.HasMore {
+	if list.Truncated {
+		fmt.Fprintf(out, "\nScanned %d inbox pages; continue with --page %d\n", list.ScannedPages, list.NextPage)
+	} else if list.HasMore {
 		fmt.Fprintf(out, "\nMore conversations available: pass --page %d\n", list.Page+1)
 	}
+	return nil
+}
+
+func (c *MessagesListCmd) writeQuestions(out io.Writer, list domain.ConversationList) error {
+	if c.JSONL {
+		return writeJSONLines(out, list.Questions)
+	}
+	if c.JSON {
+		return writeJSONLine(out, list)
+	}
+	if list.Warning != "" {
+		fmt.Fprintln(out, list.Warning)
+	}
+	if len(list.Questions) == 0 {
+		fmt.Fprintln(out, "No questions found.")
+		return nil
+	}
+	for _, q := range list.Questions {
+		state := "unanswered"
+		if q.Answered {
+			state = fmt.Sprintf("%d replies", q.ReplyCount)
+		}
+		where := ""
+		if q.ListingID != nil {
+			where = fmt.Sprintf(" on #%d", *q.ListingID)
+			if q.ListingTitle != "" {
+				where += " " + q.ListingTitle
+			}
+		}
+		who := q.AskerUsername
+		if who == "" {
+			who = "unknown"
+		}
+		fmt.Fprintf(out, "Q%d  %s%s  [%s]\n    %s\n", q.ID, who, where, state, q.Question)
+	}
+	if list.HasMore {
+		fmt.Fprintf(out, "\nMore questions available: pass --page %d\n", list.Page+1)
+	}
+	return nil
+}
+
+// MessagesSaveCmd saves a conversation.
+type MessagesSaveCmd struct {
+	HTTPFlags      `embed:""`
+	ConversationID int  `arg:"" name:"conversation-id" help:"Conversation ID to save."`
+	JSON           bool `name:"json" help:"Emit JSON output."`
+}
+
+func (c *MessagesSaveCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
+	return runConversationSave(ctx, gateway, out, c.HTTPFlags, c.ConversationID, true, c.JSON)
+}
+
+// MessagesUnsaveCmd removes a conversation from the saved folder.
+type MessagesUnsaveCmd struct {
+	HTTPFlags      `embed:""`
+	ConversationID int  `arg:"" name:"conversation-id" help:"Conversation ID to unsave."`
+	JSON           bool `name:"json" help:"Emit JSON output."`
+}
+
+func (c *MessagesUnsaveCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
+	return runConversationSave(ctx, gateway, out, c.HTTPFlags, c.ConversationID, false, c.JSON)
+}
+
+func runConversationSave(ctx context.Context, gateway port.PikGateway, out io.Writer, flags HTTPFlags, id int, saved, asJSON bool) error {
+	port.Configure(gateway, flags.options())
+	sg, ok := port.AsConversationSaveGateway(gateway)
+	if !ok {
+		return fmt.Errorf("gateway does not support saving conversations")
+	}
+	if id <= 0 {
+		return fmt.Errorf("conversation-id must be positive")
+	}
+	res, err := sg.SetConversationSaved(ctx, id, saved)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return writeJSONLine(out, res)
+	}
+	fmt.Fprintf(out, "Conversation #%d: %s\n", res.ConversationID, res.Message)
 	return nil
 }
 

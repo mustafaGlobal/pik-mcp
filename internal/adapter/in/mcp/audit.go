@@ -29,6 +29,8 @@ type AuditEntry struct {
 	ClientID    string   `json:"client_id,omitempty"`
 	Outcome     string   `json:"outcome"`
 	DryRunTotal *float64 `json:"dry_run_total,omitempty"`
+	Target      string   `json:"target,omitempty"` // non-listing target, e.g. a notification UUID
+	Count       *int     `json:"count,omitempty"`  // items affected, when the API reports it
 	Error       string   `json:"error,omitempty"`
 }
 

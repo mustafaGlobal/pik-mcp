@@ -178,31 +178,46 @@ type questionsResponseDTO struct {
 }
 
 // ListConversations implements port.PikMessagingGateway.
+//
+// Filters: "inbox" (GET /conversations), "saved" (GET /conversations/saved),
+// "unread" (client-side filter over inbox pages; OLX.ba has no unread list
+// route: GET /conversations/unread answers 405 "Supported methods: DELETE",
+// i.e. it is the delete-conversation route) and "questions" (the Q&A inbox,
+// GET /user/questions, see listInboxQuestions). A non-empty query searches
+// via GET /conversations/search?q=.
 func (c *Client) ListConversations(ctx context.Context, filter string, query string, page int) (domain.ConversationList, error) {
-	if page <= 0 {
-		page = 1
+	page, err := domain.ValidateConversationPage(page)
+	if err != nil {
+		return domain.ConversationList{}, err
 	}
-	filter = strings.ToLower(strings.TrimSpace(filter))
 	query = strings.TrimSpace(query)
+	filter, err = domain.NormalizeConversationFilter(filter)
+	if err != nil {
+		return domain.ConversationList{}, err
+	}
 
-	var endpoint string
 	switch {
 	case query != "":
+		if filter == domain.ConversationFilterUnread || filter == domain.ConversationFilterQuestions {
+			return domain.ConversationList{}, fmt.Errorf("query cannot be combined with filter %q", filter)
+		}
 		v := url.Values{
 			"q":    {query},
 			"page": {strconv.Itoa(page)},
 		}
-		endpoint = c.baseURL() + "/conversations/search?" + v.Encode()
-		filter = "search"
-	case filter == "saved":
-		endpoint = fmt.Sprintf("%s/conversations/saved?page=%d", c.baseURL(), page)
-	case filter == "" || filter == "inbox":
-		filter = "inbox"
-		endpoint = fmt.Sprintf("%s/conversations?page=%d", c.baseURL(), page)
+		return c.conversationsPage(ctx, c.baseURL()+"/conversations/search?"+v.Encode(), domain.ConversationFilterSearch, query, page)
+	case filter == domain.ConversationFilterSaved:
+		return c.conversationsPage(ctx, fmt.Sprintf("%s/conversations/saved?page=%d", c.baseURL(), page), filter, "", page)
+	case filter == domain.ConversationFilterUnread:
+		return c.unreadConversations(ctx, page)
+	case filter == domain.ConversationFilterQuestions:
+		return c.listInboxQuestions(ctx, page)
 	default:
-		return domain.ConversationList{}, fmt.Errorf("invalid conversation filter %q: must be 'inbox' or 'saved'", filter)
+		return c.conversationsPage(ctx, fmt.Sprintf("%s/conversations?page=%d", c.baseURL(), page), filter, "", page)
 	}
+}
 
+func (c *Client) conversationsPage(ctx context.Context, endpoint, filter, query string, page int) (domain.ConversationList, error) {
 	body, err := c.doAuthed(ctx, http.MethodGet, endpoint, nil, true, true)
 	if err != nil {
 		return domain.ConversationList{}, err
@@ -248,6 +263,42 @@ func (c *Client) ListConversations(ctx context.Context, filter string, query str
 		Page:          page,
 		HasMore:       hasMore,
 	}, nil
+}
+
+// unreadConversations scans up to MaxUnreadScanPages inbox pages starting at
+// page and keeps the unread ones (unseen, or unread_messages > 0). When more
+// inbox pages remain it sets Truncated, HasMore and NextPage (the inbox page
+// to continue from).
+func (c *Client) unreadConversations(ctx context.Context, page int) (domain.ConversationList, error) {
+	result := domain.ConversationList{
+		Conversations: []domain.Conversation{},
+		Filter:        domain.ConversationFilterUnread,
+		Page:          page,
+	}
+	current := page
+	for scanned := 0; scanned < domain.MaxUnreadScanPages; scanned++ {
+		inbox, err := c.conversationsPage(ctx, fmt.Sprintf("%s/conversations?page=%d", c.baseURL(), current), domain.ConversationFilterInbox, "", current)
+		if err != nil {
+			return domain.ConversationList{}, err
+		}
+		result.ScannedPages++
+		for _, conv := range inbox.Conversations {
+			if conv.IsUnread() {
+				result.Conversations = append(result.Conversations, conv)
+			}
+		}
+		if !inbox.HasMore || len(inbox.Conversations) == 0 {
+			return result, nil
+		}
+		if current >= domain.MaxConversationPage {
+			return result, nil
+		}
+		current++
+	}
+	result.HasMore = true
+	result.Truncated = true
+	result.NextPage = current
+	return result, nil
 }
 
 // ListMessages implements port.PikMessagingGateway.

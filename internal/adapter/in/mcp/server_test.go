@@ -787,8 +787,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 				if err != nil {
 					t.Fatalf("stdio ListTools (%s): %v", tc.name, err)
 				}
-				if len(toolsRes.Tools) != 76 {
-					t.Fatalf("expected 76 tools with writes enabled (%s), got %d", tc.name, len(toolsRes.Tools))
+				if len(toolsRes.Tools) != 78 {
+					t.Fatalf("expected 78 tools with writes enabled (%s), got %d", tc.name, len(toolsRes.Tools))
 				}
 
 				res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{

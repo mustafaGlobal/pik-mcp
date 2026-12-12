@@ -11,7 +11,7 @@ import (
 )
 
 type listConversationsArgs struct {
-	Filter string `json:"filter,omitempty" jsonschema:"conversation folder: 'inbox' (default) or 'saved'"`
+	Filter string `json:"filter,omitempty" jsonschema:"conversation folder: 'inbox' (default), 'saved', 'unread' (unread conversations found in up to 10 inbox pages from page), or 'questions' (Q&A inbox: public questions on your listings)"`
 	Query  string `json:"query,omitempty" jsonschema:"optional search keyword to filter conversations via GET /conversations/search"`
 	Page   int    `json:"page,omitempty" jsonschema:"result page, 1-based (default 1)"`
 }
@@ -56,17 +56,28 @@ type replyListingQuestionArgs struct {
 
 func registerMessagingReadTools(server *mcpsdk.Server, gateway port.PikGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
-		Name:        "list_conversations",
-		Title:       "List PIK direct message conversations",
-		Description: "List authenticated buyer-seller direct message conversations from your PIK inbox, saved folder, or search query.",
+		Name:  "list_conversations",
+		Title: "List PIK direct message conversations",
+		Description: "List authenticated buyer-seller direct message conversations from your PIK inbox, saved folder, or search query. " +
+			"filter='unread' reads up to 10 inbox pages per call (one request each) and returns only unread conversations; when more remain it sets truncated=true and next_page to pass as page. " +
+			"filter='questions' returns the Q&A inbox in questions[] (public questions on your listings, with answered/reply_count) and conversations=[]. " +
+			"query cannot be combined with 'unread' or 'questions'. page is 1..10000.",
 		Annotations: readOnlyAnnotations("List PIK direct message conversations"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in listConversationsArgs) (*mcpsdk.CallToolResult, domain.ConversationList, error) {
 		mg, ok := port.AsMessagingGateway(gateway)
 		if !ok {
 			return nil, domain.ConversationList{}, fmt.Errorf("gateway does not support direct messaging")
 		}
+		filter, err := domain.NormalizeConversationFilter(in.Filter)
+		if err != nil {
+			return nil, domain.ConversationList{}, err
+		}
+		page, err := domain.ValidateConversationPage(in.Page)
+		if err != nil {
+			return nil, domain.ConversationList{}, err
+		}
 		return runWithAuth(ctx, gateway, req, func(c context.Context) (domain.ConversationList, error) {
-			return mg.ListConversations(c, in.Filter, in.Query, in.Page)
+			return mg.ListConversations(c, filter, in.Query, page)
 		})
 	})
 

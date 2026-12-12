@@ -172,6 +172,7 @@ Requires `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1` (and `read write` scope 
 - **Bulk Operations (dry-run by default):** `refresh_listings_bulk`, `auto_refresh_listings` (strictly free-quota, `reserve_free`, `min_age`, `dry_run=true` default), `update_prices_bulk`, `sync_listings_catalog` (SKU-based create/update/finish reconciliation from structured `items` or local `file`, `dry_run=true` default, requires `confirm=true` when applying mutations), `bulk_lifecycle_listings` (`hide`/`unhide`/`finish`/`delete`, `dry_run=true` default, `delete` requires `confirm=true`), `set_discounts_bulk` (`percent` or fixed `price` for 3/7/30 days, `dry_run=true` default, requires `confirm=true`)
 - **Images:** `upload_listing_images`, `delete_listing_image`, `set_main_listing_image`
 - **Discounts & Sponsorships:** `set_discount` (`confirm=true`), `finish_discount`, `sponsor_listing` (`confirm=true` + live price check)
+- **Saved Conversations (`Spasi razgovor`):** `save_conversation`, `unsave_conversation` (idempotent; read the saved state before and after, audited with `target: "conversation:<id>"`). `list_conversations` also takes `filter: "unread"` (scans up to 10 inbox pages) and `filter: "questions"` (Q&A inbox in `questions[]`).
 
 ---
 

@@ -185,6 +185,18 @@ pik listings auto-refresh --interval 4h --min-age 48h --window 08:00-21:00 --web
 
 ---
 
+## Conversation Filters & Saved Conversations (`Poruke`)
+
+```bash
+pik messages list --filter unread       # unread conversations from up to 10 inbox pages; continue with the printed --page
+pik messages list --filter questions    # Q&A inbox: public questions on your listings (--json / --jsonl)
+pik messages list --filter saved        # same as --saved
+pik messages save <conversation-id>     # idempotent; reads the saved state before and after
+pik messages unsave <conversation-id>
+```
+
+---
+
 ## Multi-Account Profiles
 
 ```bash

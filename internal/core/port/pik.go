@@ -281,7 +281,8 @@ func AsWriteGateway(gateway PikGateway) (PikWriteGateway, bool) {
 // buyer-seller direct message conversations.
 type PikMessagingGateway interface {
 	// ListConversations returns one page of direct message conversations.
-	// filter may be "" / "inbox" (GET /conversations) or "saved" (GET /conversations/saved).
+	// filter may be "" / "inbox" (GET /conversations), "saved" (GET /conversations/saved),
+	// "unread" (inbox pages filtered client-side) or "questions" (Q&A inbox, GET /user/questions).
 	// When query is non-empty, searches conversations via GET /conversations/search?q=.
 	ListConversations(ctx context.Context, filter string, query string, page int) (domain.ConversationList, error)
 	// ListMessages returns one page of messages in a conversation via GET /conversations/:id/messages.
@@ -290,6 +291,20 @@ type PikMessagingGateway interface {
 	SendMessage(ctx context.Context, input domain.SendMessageInput) (domain.DirectMessage, error)
 	// MarkConversationSeen marks a conversation as read via POST /conversations/:id/seen.
 	MarkConversationSeen(ctx context.Context, conversationID int) error
+}
+
+// PikConversationSaveGateway is an optional outbound port for saving and
+// unsaving direct message conversations ("Spasi razgovor").
+type PikConversationSaveGateway interface {
+	// SetConversationSaved saves (saved=true) or unsaves a conversation and
+	// reports the state read back afterwards. It is idempotent.
+	SetConversationSaved(ctx context.Context, conversationID int, saved bool) (domain.ConversationSaveResult, error)
+}
+
+// AsConversationSaveGateway returns gateway as PikConversationSaveGateway when supported.
+func AsConversationSaveGateway(gateway PikGateway) (PikConversationSaveGateway, bool) {
+	sg, ok := gateway.(PikConversationSaveGateway)
+	return sg, ok
 }
 
 // AsMessagingGateway returns gateway as PikMessagingGateway when supported.
