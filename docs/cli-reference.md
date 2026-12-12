@@ -87,6 +87,17 @@ pik show --compact 80511083 80511901
 pik show --show-undeclared 80511083
 ```
 
+### PIK Shops & Seller Phone
+
+```bash
+pik shops search alati                             # PIK Shops whose name matches 'alati' (40 per page)
+pik shops search auto --city Bijeljina --page 2    # narrow a name search to one city (name or ID)
+pik shops                                          # unfiltered directory; its order changes between calls
+pik show 80511083 --phone                          # seller's phone (login); 'hidden' when the seller turned it off
+```
+
+PIK only filters shops by name and city; there is no canton or category filter.
+
 ### Side-by-Side Comparison
 
 ```bash

@@ -33,6 +33,7 @@ type CLI struct {
 	Brands     BrandsCmd     `cmd:"" help:"List brands of a category."`
 	Models     ModelsCmd     `cmd:"" help:"List models of a brand within a category."`
 	Seller     SellerCmd     `cmd:"" help:"Browse active listings of a seller by username."`
+	Shops      ShopsCmd      `cmd:"" help:"Search the PIK Shops directory by shop name and city."`
 	Me         MeCmd         `cmd:"" help:"Show authenticated PIK user profile and credit balance."`
 	MyListings MyListingsCmd `cmd:"" help:"List your own PIK listings across active, finished, inactive, expired, or hidden states."`
 	Limits     LimitsCmd     `cmd:"" help:"Show posting segment quotas and ad-refresh limits."`
@@ -59,7 +60,7 @@ type CLI struct {
 var commands = map[string]bool{
 	"search": true, "show": true, "listing": true, "get": true, "compare": true, "similar": true, "deals": true, "attributes": true, "watch": true, "help": true,
 	"categories": true, "locations": true,
-	"cities": true, "brands": true, "models": true, "seller": true,
+	"cities": true, "brands": true, "models": true, "seller": true, "shops": true,
 	"me": true, "my-listings": true, "limits": true, "listings": true,
 	"messages": true, "questions": true, "favorites": true, "following": true, "reviews": true, "orders": true, "credits": true,
 	"login": true, "logout": true, "auth": true,

@@ -115,6 +115,7 @@ Clients pass either `Authorization: Bearer my-secret` or `X-MCP-Token: my-secret
 | :--- | :--- |
 | **Search & Analytics (7)** | `search_listings`, `get_listing`, `get_listings_batch`, `compare_listings`, `find_deals`, `find_similar`, `suggest_listing_price` |
 | **Discovery & Taxonomy (14)** | `list_categories`, `suggest_category`, `find_category`, `get_category`, `list_attributes`, `list_locations`, `list_countries`, `list_cities`, `get_city`, `list_brands`, `list_models`, `list_user_listings`, `get_user_profile`, `validate_listing_draft` |
+| **PIK Shops & Seller Phone (2)** | `search_shops` (public; `query` name text, optional `city` name or ID, `page`; no canton/category filter exists), `reveal_listing_phone` (authenticated; `listing_id` or `id_or_url`; returns `status` available/hidden/unavailable and OLX.ba may record the reveal) |
 | **Saved Watches & History (7)** | `watch_list`, `watch_add`, `watch_update`, `watch_run`, `watch_remove`, `watch_history`, `watch_prune` |
 | **Account Reads (6, authenticated)** | `get_me`, `get_account_overview`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price` |
 

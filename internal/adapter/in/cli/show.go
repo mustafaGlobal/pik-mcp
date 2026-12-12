@@ -36,6 +36,7 @@ type ShowCmd struct {
 	Summary        bool   `name:"summary" help:"Print concise summary cards in human mode."`
 	NoLink         bool   `name:"no-link" help:"Omit the listing URL in human output (standard, --compact, and --summary)."`
 	Envelope       bool   `name:"envelope" help:"Wrap JSON output in {schema_version, items} regardless of listing count."`
+	Phone          bool   `name:"phone" help:"Reveal the seller's phone number for one listing (requires login; like 'Prikazi broj' on OLX.ba)."`
 }
 
 func (c *ShowCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
@@ -47,6 +48,9 @@ func (c *ShowCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Write
 	}
 	if len(ids) == 0 {
 		return fmt.Errorf("no listing IDs given; pass IDs or --ids-file")
+	}
+	if c.Phone {
+		return runListingPhone(ctx, gateway, ids, inferFormat(c.OutputFlags) == "json" || inferFormat(c.OutputFlags) == "jsonl", out)
 	}
 
 	format := inferFormat(c.OutputFlags)

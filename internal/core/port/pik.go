@@ -388,6 +388,35 @@ func AsAnalyticsGateway(gateway PikGateway) (PikAnalyticsGateway, bool) {
 	return ag, ok
 }
 
+// PikShopsGateway is an optional outbound port covering the public PIK
+// Shops directory and shop-name search.
+type PikShopsGateway interface {
+	// SearchShops returns one page of PIK Shops: a name search via
+	// GET /shops/search?q=&city_id=&page= when q.Query is set, otherwise the
+	// unfiltered directory via GET /shops?page=.
+	SearchShops(ctx context.Context, q domain.ShopSearchQuery) (domain.ShopsPage, error)
+}
+
+// AsShopsGateway returns gateway as PikShopsGateway when supported.
+func AsShopsGateway(gateway PikGateway) (PikShopsGateway, bool) {
+	sg, ok := gateway.(PikShopsGateway)
+	return sg, ok
+}
+
+// PikPhoneGateway is an optional outbound port for the gated seller phone
+// number shown behind OLX.ba's "Prikaži broj" button.
+type PikPhoneGateway interface {
+	// RevealListingPhone returns the phone number of a listing's seller, or
+	// a status explaining why none is shown. Requires login.
+	RevealListingPhone(ctx context.Context, listingID int) (domain.ListingPhone, error)
+}
+
+// AsPhoneGateway returns gateway as PikPhoneGateway when supported.
+func AsPhoneGateway(gateway PikGateway) (PikPhoneGateway, bool) {
+	pg, ok := gateway.(PikPhoneGateway)
+	return pg, ok
+}
+
 // Credentials holds user-supplied PIK sign-in credentials from interactive prompts.
 type Credentials struct {
 	Username string
