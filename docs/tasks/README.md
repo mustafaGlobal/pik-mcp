@@ -13,4 +13,3 @@ Self-contained implementation tasks derived from [Missing Features & Roadmap Gap
 | 24 | [Promotions History & Scheduling (`Promocije`)](24-promotions-history-and-scheduling.md) | OLX.ba Platform | `todo` |
 | 25 | [Extended Messaging Filters & Saved Conversations (`Poruke`)](25-extended-messaging-modes.md) | OLX.ba Platform | `todo` |
 | 26 | [PIK Shops Directory & Gated Seller Phone Reveal](26-shops-directory-and-seller-phone.md) | OLX.ba Platform | `todo` |
-| 27 | [BH Post Express Local Shipment Tracking (`posta.ba`)](27-bh-post-express-shipment-tracking.md) | OLX.ba Platform | `todo` |

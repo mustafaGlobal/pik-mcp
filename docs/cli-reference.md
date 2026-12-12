@@ -185,6 +185,17 @@ pik listings auto-refresh --interval 4h --min-age 48h --window 08:00-21:00 --web
 
 ---
 
+## Shipment Tracking (`pik track`)
+
+```bash
+pik track 901                                  # by OLX.ba order ID (login)
+pik track EE123456785BA --json                 # by BH Post Express (UPU S10) number
+```
+
+The result's `source` is `posta.ba` (carrier scans) or `olx_order` (the order's own status history). posta.ba scans are off unless `PIK_BHPOSTA_TRACKING=1` is set, and posta.ba currently shows a reCAPTCHA check, so expect `olx_order` with a `warning` saying why. A bare tracking number scans at most 5 pages of your orders. Successful posta.ba lookups are reused for 15 minutes.
+
+---
+
 ## Multi-Account Profiles
 
 ```bash
