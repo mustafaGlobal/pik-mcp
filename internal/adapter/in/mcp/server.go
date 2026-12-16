@@ -1765,14 +1765,16 @@ func newServerWithHub(gateway port.PikGateway, opts ServerOptions) (*mcpsdk.Serv
 		"- Authenticated account inspection: get_me (profile + PIK credit balance), list_my_listings (states: active, finished, inactive, expired, hidden), get_listing_limits, get_refresh_limits, list_notifications (account notifications; cursor-paginated via next_cursor), and get_sponsor_price (dry-run cost breakdown; triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n" +
 		"- Shipments: track_shipment by order_id or BH Post Express tracking_number; source 'olx_order' means posta.ba scans were unavailable and the OLX.ba order status is shown instead.\n" +
 		"- Price offers (Ponude): OLX.ba attaches offers to a conversation; find the conversation_id with list_conversations, then list_offers.\n" +
+		"- Auctions (Aukcije): list_auctions browses auctions with the olx.ba/aukcije filters; get_auction reads one auction's current bid, minimum next bid, end time and bid history (never cached); list_my_bids (login) lists auctions you bid on.\n" +
 		"- Promotion history: list_promotions (state active|scheduled|finished) shows sponsorships already bought; it is read-only and spends no credits.\n"
 	if opts.EnableWrites {
 		instructions += "- Seller write flows (--enable-writes active): create_listing (starts in DRAFT) -> upload_listing_images -> publish_listing; lifecycle actions (finish_listing, hide_listing, unhide_listing, refresh_listing, delete_listing); discounts (set_discount where price is the NEW final price in KM for 3/7/30 days, finish_discount); sponsorship (always run get_sponsor_price first, then sponsor_listing with confirm=true).\n" +
 			"- CRITICAL PIK API QUIRK: the first update_listing (PUT /listings/:id) on a DRAFT listing automatically publishes it to active (same as publish_listing). Warn the user before updating a draft!\n" +
 			"- Safety guards: delete_listing, delete_listing_image, delete_notification, clear_read_notifications, and sponsor_listing (spends real PIK credits) are destructive and require confirm=true.\n" +
-			"- Price offers: send_offer, accept_offer, and decline_offer are binding toward another OLX user and require confirm=true; always run list_offers first.\n"
+			"- Price offers: send_offer, accept_offer, and decline_offer are binding toward another OLX user and require confirm=true; always run list_offers first.\n" +
+			"- Auction bids: place_bid is binding toward the seller and the first bid on an auction reserves a participation fee in PIK credits; it requires confirm=true. Always run get_auction first, show the user the listing, the amount and the fee, and bid only the exact amount the user approved. If a bid's outcome is unknown, check get_auction or list_my_bids before any retry.\n"
 	} else {
-		instructions += "- Write/mutation tools are disabled by default; start the server with `pik mcp --enable-writes` (or PIK_MCP_ENABLE_WRITES=1) to enable seller CRUD, image uploads, discounts, and sponsorship.\n"
+		instructions += "- Write/mutation tools are disabled by default; start the server with `pik mcp --enable-writes` (or PIK_MCP_ENABLE_WRITES=1) to enable seller CRUD, image uploads, discounts, sponsorship, messaging, price offers, and auction bids.\n"
 	}
 	instructions += "\nAuthentication guidance:\n" +
 		"- Public search and discovery tools work anonymously with zero setup.\n" +
@@ -2225,6 +2227,7 @@ func newServerWithHub(gateway port.PikGateway, opts ServerOptions) (*mcpsdk.Serv
 	registerOrdersReadTools(server, gateway)
 	registerTrackingReadTools(server, gateway)
 	registerOffersReadTools(server, gateway)
+	registerAuctionsReadTools(server, gateway)
 	registerAnalyticsReadTools(server, gateway)
 	registerPromotionsReadTools(server, gateway)
 	if opts.EnableWrites {
@@ -2235,6 +2238,7 @@ func newServerWithHub(gateway port.PikGateway, opts ServerOptions) (*mcpsdk.Serv
 		registerNotificationsWriteTools(server, gateway)
 		registerOrdersWriteTools(server, gateway)
 		registerOffersWriteTools(server, gateway)
+		registerAuctionsWriteTools(server, gateway)
 	}
 
 	return server, subs

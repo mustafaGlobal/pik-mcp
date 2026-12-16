@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	_ "time/tzdata"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/adapter/in/cli"
 	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/bhposta"

@@ -446,6 +446,29 @@ func AsOffersGateway(gateway PikGateway) (PikOffersGateway, bool) {
 	return og, ok
 }
 
+// PikAuctionsGateway is an optional outbound port covering OLX.ba auctions
+// ("Aukcije"): browsing auctions, reading one auction's bidding state and bid
+// history, the authenticated user's own bids, and placing a binding bid.
+type PikAuctionsGateway interface {
+	// SearchAuctions returns one page of auctions matching the
+	// olx.ba/aukcije filters. Public.
+	SearchAuctions(ctx context.Context, q domain.AuctionSearchQuery) (domain.AuctionsPage, error)
+	// GetAuction returns the live bidding state and bid history of one
+	// auction listing. Public; never served from the cache.
+	GetAuction(ctx context.Context, listingID int) (domain.Auction, error)
+	// ListMyBids returns the auctions the authenticated user has bid on.
+	ListMyBids(ctx context.Context, page int) (domain.MyBidsPage, error)
+	// PlaceBid submits a binding bid. The first bid on an auction also
+	// reserves the participation fee in PIK credits.
+	PlaceBid(ctx context.Context, input domain.PlaceBidInput) (domain.BidResult, error)
+}
+
+// AsAuctionsGateway returns gateway as PikAuctionsGateway when supported.
+func AsAuctionsGateway(gateway PikGateway) (PikAuctionsGateway, bool) {
+	ag, ok := gateway.(PikAuctionsGateway)
+	return ag, ok
+}
+
 // PikPromotionsGateway is an optional outbound port covering the
 // authenticated user's sponsorships ("Promocije"): active, scheduled, and
 // finished. It is read-only; buying a sponsorship stays on PikWriteGateway.

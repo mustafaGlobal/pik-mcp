@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -78,10 +79,32 @@ func jsonCount(raw json.RawMessage) *int {
 		s = jsonString(trimmed)
 	}
 	n, err := strconv.Atoi(s)
-	if err != nil || n < 0 {
+	if err != nil {
+		// A whole-number float such as 13.0.
+		f, ferr := strconv.ParseFloat(s, 64)
+		if ferr != nil || f != math.Trunc(f) || f > math.MaxInt32 {
+			return nil
+		}
+		n = int(f)
+	}
+	if n < 0 {
 		return nil
 	}
 	return &n
+}
+
+// jsonCountOrLen is jsonCount, or the length of a JSON array.
+func jsonCountOrLen(raw json.RawMessage) *int {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var items []json.RawMessage
+		if json.Unmarshal(trimmed, &items) != nil {
+			return nil
+		}
+		n := len(items)
+		return &n
+	}
+	return jsonCount(raw)
 }
 
 var jsonThousandsDots = regexp.MustCompile(`^\d{1,3}(\.\d{3})+$`)
@@ -101,12 +124,22 @@ func jsonFloat(raw json.RawMessage) *float64 {
 		return &f
 	}
 	s := strings.TrimSpace(jsonString(trimmed))
-	s = strings.TrimSpace(strings.TrimSuffix(s, "KM"))
-	s = strings.ReplaceAll(s, " ", "")
+	if u := strings.ToUpper(s); strings.HasSuffix(u, "KM") {
+		s = s[:len(s)-2]
+	} else if strings.HasPrefix(u, "KM") {
+		s = s[2:]
+	}
+	s = strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "").Replace(s)
 	if s == "" {
 		return nil
 	}
-	if strings.Contains(s, ",") || jsonThousandsDots.MatchString(s) {
+	lastComma, lastDot := strings.LastIndex(s, ","), strings.LastIndex(s, ".")
+	switch {
+	case lastComma >= 0 && lastDot > lastComma:
+		// "1,234.50": comma groups thousands, dot is the decimal mark.
+		s = strings.ReplaceAll(s, ",", "")
+	case lastComma >= 0 || (jsonThousandsDots.MatchString(s) && !strings.HasPrefix(s, "0")):
+		// "1.234,50", "12,5", "1.000": dot groups thousands.
 		s = strings.ReplaceAll(s, ".", "")
 		s = strings.ReplaceAll(s, ",", ".")
 	}
@@ -181,7 +214,10 @@ func jsonTimestamp(raw json.RawMessage) string {
 			}
 			return t.UTC().Format(time.RFC3339)
 		}
-		for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02"} {
+		for _, layout := range []string{
+			"2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02 15:04", "2006-01-02T15:04",
+			"02.01.2006 15:04:05", "02.01.2006 15:04", "02.01.2006.", "02.01.2006", "2006-01-02",
+		} {
 			if t, err := time.ParseInLocation(layout, s, sarajevoLocation); err == nil {
 				if t.Unix() <= 0 {
 					return ""

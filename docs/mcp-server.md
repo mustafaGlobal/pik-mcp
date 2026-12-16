@@ -110,7 +110,7 @@ Clients pass either `Authorization: Bearer my-secret` or `X-MCP-Token: my-secret
 
 ## Tool Catalog
 
-### Enabled by Default (34 Tools)
+### Enabled by Default (54 Tools)
 
 | Category | Tools |
 | :--- | :--- |
@@ -120,6 +120,7 @@ Clients pass either `Authorization: Bearer my-secret` or `X-MCP-Token: my-secret
 | **Saved Watches & History (7)** | `watch_list`, `watch_add`, `watch_update`, `watch_run`, `watch_remove`, `watch_history`, `watch_prune` |
 | **Account Reads (6, authenticated)** | `get_me`, `get_account_overview`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price` |
 | **Price Offers (1, authenticated)** | `list_offers` (offers of one conversation; `status` is normalized, the OLX label stays in `raw_status`) |
+| **Auctions (3; `list_my_bids` authenticated)** | `list_auctions` (public; the olx.ba/aukcije filters `category_id`, `has_bids`, `reserve_met`, `buy_now`, `upcoming`, `newest`), `get_auction` (public, never cached; current bid, `min_next_bid`, start/buy-now prices, `reserve_met`, counts, `ends_at`, participation fee, bid history; `listing_id` or `id_or_url`), `list_my_bids` (authenticated). API routes are not verified yet; check `warnings` |
 | **Promotion History (1, authenticated)** | `list_promotions` (`state` active/scheduled/finished; read-only, spends no credits) |
 | **Shipment Tracking (1, authenticated)** | `track_shipment` (`order_id` or BH Post Express `tracking_number`; `source` is `posta.ba` or `olx_order`; posta.ba scans need `PIK_BHPOSTA_TRACKING=1` on the server and posta.ba currently shows a reCAPTCHA check) |
 
@@ -169,7 +170,7 @@ When an MCP client supplies `_meta.progressToken` on a tool call, long-running t
 
 Calls without `_meta.progressToken` skip notification emission with zero overhead.
 
-### Seller Write Tools (22 Tools — Opt-In Only)
+### Write Tools (40 Tools — Opt-In Only)
 
 Requires `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1` (and `read write` scope when using OAuth):
 
@@ -178,6 +179,7 @@ Requires `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1` (and `read write` scope 
 - **Images:** `upload_listing_images`, `delete_listing_image`, `set_main_listing_image`
 - **Discounts & Sponsorships:** `set_discount` (`confirm=true`), `finish_discount`, `sponsor_listing` (`confirm=true` + live price check)
 - **Price Offers (`Ponude`):** `send_offer` (binding, `confirm=true`), `accept_offer` (binding, `confirm=true`), `decline_offer` (destructive, `confirm=true`); keyed by `conversation_id` and audited with `target: "conversation:<id>"`
+- **Auction bids (`Aukcije`):** `place_bid` (binding toward the seller, `confirm=true`, annotated destructive and not idempotent; the first bid on an auction reserves the participation fee in PIK credits that `get_auction` shows). The amount has at most 2 decimals and is at least 1 KM. Before sending it re-reads the auction (never cached) and fails closed: it refuses unless the listing is confirmed as an auction with the same ID, the listing is not finished or hidden, the auction shows it is running (status active or an end time in the future, no start time in the future, no unrecognised status), and the amount clears the minimum next bid, the current bid and the start price, stays below the buy-now price and is at most 3 times the highest known price. Refusals are audited as `denied_state` with `target: "listing:<id>"` and the amount in `dry_run_total`. A request that got no HTTP response is reported and audited as `unknown`: check `get_auction` or `list_my_bids` before retrying. Bids on one listing are serialised, and offline mode refuses to bid. Buy-now (`Kupi odmah`) and watching an auction (`Prati aukciju`) are not covered.
 - **Saved Conversations (`Spasi razgovor`):** `save_conversation`, `unsave_conversation` (idempotent; read the saved state before and after, audited with `target: "conversation:<id>"`). `list_conversations` also takes `filter: "unread"` (scans up to 10 inbox pages) and `filter: "questions"` (Q&A inbox in `questions[]`).
 
 ---

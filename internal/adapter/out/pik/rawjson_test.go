@@ -94,3 +94,43 @@ func TestDecodeDataList(t *testing.T) {
 }
 
 func fp(f float64) *float64 { return &f }
+
+func TestJSONFloatSeparatorsAndCurrency(t *testing.T) {
+	for in, want := range map[string]float64{
+		`"1,234.50"`:    1234.5,
+		`"1.234,50 KM"`: 1234.5,
+		`"0.500"`:       0.5,
+		`"KM 150"`:      150,
+		`"150 km"`:      150,
+		"\"1 500\"":     1500,
+		`"1.000"`:       1000,
+		`"12,5"`:        12.5,
+	} {
+		got := jsonFloat(json.RawMessage(in))
+		if got == nil || *got != want {
+			t.Fatalf("jsonFloat(%s) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestJSONTimestampLocalLayouts(t *testing.T) {
+	// 18 December is winter time in Sarajevo (UTC+1).
+	for _, in := range []string{`"2026-12-18T09:53:00"`, `"2026-12-18 09:53"`, `"18.12.2026 09:53"`, `"2026-12-18 09:53:00"`} {
+		if got := jsonTimestamp(json.RawMessage(in)); got != "2026-12-18T08:53:00Z" {
+			t.Fatalf("jsonTimestamp(%s) = %q", in, got)
+		}
+	}
+	// 18 June is summer time (UTC+2), which needs real zone data.
+	if got := jsonTimestamp(json.RawMessage(`"2026-06-18 09:53:00"`)); got != "2026-06-18T07:53:00Z" {
+		t.Fatalf("summer time: %q", got)
+	}
+}
+
+func TestJSONCountWholeFloats(t *testing.T) {
+	if got := jsonCount(json.RawMessage(`13.0`)); got == nil || *got != 13 {
+		t.Fatalf("13.0: %v", got)
+	}
+	if got := jsonCount(json.RawMessage(`13.5`)); got != nil {
+		t.Fatalf("13.5 must be nil: %v", *got)
+	}
+}

@@ -265,6 +265,19 @@ pik offers accept <conversation-id> --yes
 pik offers decline <conversation-id> --yes        # alias: pik offers reject
 ```
 
+## Auctions (`Aukcije`)
+
+OLX.ba auctions are listings sold by bidding. Bidding is manual, a bid in the last 3 minutes extends the end by 3 minutes, and OLX.ba states that every bid is binding. The first bid on an auction reserves a participation fee in PIK credits (`show` prints the amount), refunded if you do not win. Reads are public except `my-bids`; `bid` needs login and `--yes`, and it re-reads the auction first and fails closed: it refuses unless the listing is confirmed as a running auction (status active or an end time in the future) and the amount clears the minimum next bid, the current bid and the start price, stays below the buy-now price and is at most 3 times the current price. Amounts have at most 2 decimals. A request that got no response is reported as an unknown outcome: run `pik auctions show` before trying again. `--offline` refuses to bid. `pik auctions` alone lists auctions. The API routes are not verified yet; unknown values print as `?` and stay `null` in JSON.
+
+```bash
+pik auctions list [--category 17] [--has-bids|--no-bids] [--reserve-met] [--buy-now] [--upcoming] [--newest] [--page 2]   # --json / --jsonl
+pik auctions show <listing-id|url>                # current bid, minimum next bid, fee, bid history; never cached; --json
+pik auctions my-bids                              # auctions you bid on (login); --json / --jsonl
+pik auctions bid <listing-id|url> --amount 125 --yes
+```
+
+`pik aukcije` is an alias of `pik auctions`. Buy-now (`Kupi odmah`) and watching an auction (`Prati aukciju`) are not covered.
+
 ## Promotion History (`Promocije`)
 
 Read-only view of sponsorships you already bought; it never buys, renews, or cancels anything (use `pik listings sponsor` for that).
