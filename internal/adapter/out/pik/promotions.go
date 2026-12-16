@@ -8,7 +8,7 @@ package pik
 // answer 404. Payload shapes could not be captured without an account.
 //
 //	GET /user/sponsores?page=N           active sponsorships (UNVERIFIED: the route exists, but that it lists only active ones is a guess)
-//	GET /listings/sponsore/scheduled     scheduled sponsorships (unpaginated?)
+//	GET /listings/sponsore/scheduled     scheduled sponsorships (an empty live reply had no pagination metadata; item shape unverified)
 //	GET /user/sponsores/finished?page=N  finished sponsorships
 //
 // Each item is decoded tolerantly as either a sponsorship record
@@ -19,6 +19,7 @@ package pik
 // Laravel paginator, or a bare array.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -45,8 +46,9 @@ func (c *Client) ListPromotions(ctx context.Context, state string, page int) (do
 	case domain.PromotionStateActive:
 		endpoint = c.baseURL() + "/user/sponsores?page=" + strconv.Itoa(page)
 	case domain.PromotionStateScheduled:
-		// UNVERIFIED: the scheduled list is assumed to be unpaginated, so
-		// only page 1 is fetched; a paginated response is still honoured.
+		// An empty live reply on 2026-12-13 had no recognisable pagination
+		// metadata, so page 1 sends no query; a paginated response is still
+		// honoured.
 		endpoint = c.baseURL() + "/listings/sponsore/scheduled"
 		if page > 1 {
 			endpoint += "?page=" + strconv.Itoa(page)
@@ -63,10 +65,49 @@ func (c *Client) ListPromotions(ctx context.Context, state string, page int) (do
 	if err != nil {
 		return domain.PromotionsPage{}, fmt.Errorf("decode %s promotions: %w", state, err)
 	}
-	return buildPromotionsPage(result, items, meta), nil
+	whole := state == domain.PromotionStateScheduled && isWholeList(body)
+	return buildPromotionsPage(result, items, meta, whole), nil
 }
 
-func buildPromotionsPage(result domain.PromotionsPage, items []json.RawMessage, meta *pageMeta) domain.PromotionsPage {
+// paginationKeys are top-level keys that show a list is paginated even when
+// decodeDataList found no meta block it could read.
+var paginationKeys = []string{
+	"meta", "links", "current_page", "last_page", "per_page", "total",
+	"next_page_url", "prev_page_url", "next_cursor", "prev_cursor",
+}
+
+// isWholeList reports whether body is a list that cannot be paginated: an
+// empty or null body, a bare JSON array, or an object whose "data" is an
+// array (or null) with no pagination keys beside it. Any other shape is
+// unknown, so its counts must stay unknown too.
+func isWholeList(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || trimmed[0] == '[' {
+		return true
+	}
+	obj := jsonObject(trimmed)
+	if obj == nil {
+		return false
+	}
+	data, ok := obj["data"]
+	if !ok {
+		return false
+	}
+	if d := bytes.TrimSpace(data); len(d) == 0 || (d[0] != '[' && !bytes.Equal(d, []byte("null"))) {
+		return false
+	}
+	for _, key := range paginationKeys {
+		if _, ok := obj[key]; ok {
+			return false
+		}
+	}
+	return true
+}
+
+// buildPromotionsPage maps decoded list items and pagination meta into a
+// page. whole is true when the reply is a list that cannot be paginated
+// (see isWholeList); only then are the counts derived from the items.
+func buildPromotionsPage(result domain.PromotionsPage, items []json.RawMessage, meta *pageMeta, whole bool) domain.PromotionsPage {
 	if meta == nil {
 		if result.Page > 1 {
 			// Without pagination metadata a later page cannot be told apart
@@ -81,6 +122,20 @@ func buildPromotionsPage(result domain.PromotionsPage, items []json.RawMessage, 
 			if p, ok := decodePromotion(raw, result.State); ok {
 				result.Promotions = append(result.Promotions, p)
 			}
+		}
+		if skipped := len(items) - len(result.Promotions); skipped > 0 {
+			// Counts derived from a list with unreadable entries would be
+			// wrong, so they stay unknown.
+			result.Warning = fmt.Sprintf("%d of %d items could not be read as promotions; counts are unknown", skipped, len(items))
+			return result
+		}
+		if whole {
+			// A whole list is one complete page: total is its length and
+			// the last page is 1. per_page stays nil because such a list
+			// has no page size.
+			one, total := 1, len(result.Promotions)
+			result.LastPage = &one
+			result.Total = &total
 		}
 		return result
 	}

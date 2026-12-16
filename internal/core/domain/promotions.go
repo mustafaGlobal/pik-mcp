@@ -39,9 +39,11 @@ type Promotion struct {
 }
 
 // PromotionsPage is one page of promotions in one state. LastPage, PerPage
-// and Total are nil when OLX.ba returns no pagination metadata (the active
-// and scheduled lists may be unpaginated). Promotions always encodes as an
-// array.
+// and Total are nil when OLX.ba returns no pagination metadata, except for a
+// scheduled list that comes back whole (a bare array, or "data" holding an
+// array with no pagination keys) and fully readable: then Total is its
+// length, LastPage is 1 and PerPage stays nil. Promotions always encodes as
+// an array.
 type PromotionsPage struct {
 	State      string      `json:"state"`
 	Promotions []Promotion `json:"promotions"`

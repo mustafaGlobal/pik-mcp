@@ -86,7 +86,9 @@ func TestListPromotions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sched.Promotions) != 1 || sched.LastPage != nil || sched.Total != nil || sched.HasMore {
+	// Two of the three entries are unreadable, so the counts stay unknown.
+	if len(sched.Promotions) != 1 || sched.LastPage != nil || sched.Total != nil || sched.HasMore ||
+		sched.Warning != "2 of 3 items could not be read as promotions; counts are unknown" {
 		t.Fatalf("scheduled page = %+v", sched)
 	}
 	s := sched.Promotions[0]
@@ -105,7 +107,7 @@ func TestListPromotions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sched2.Promotions) != 0 || sched2.Warning != "page 2 is past last page 1" {
+	if len(sched2.Promotions) != 0 || sched2.Warning != "page 2 is past last page 1" || sched2.LastPage == nil || *sched2.LastPage != 1 || sched2.Total != nil {
 		t.Fatalf("scheduled page 2 = %+v", sched2)
 	}
 	if hits.Load() != before+1 {
@@ -141,6 +143,63 @@ func TestListPromotions(t *testing.T) {
 	}
 }
 
+// TestListPromotionsWholeListCounts pins when a list without pagination
+// metadata may report counts. An empty live scheduled reply (2026-12-13) had
+// no recognisable metadata, but its raw body was not captured, so only shapes
+// that cannot be paginated count as complete; anything else keeps null counts.
+func TestListPromotionsWholeListCounts(t *testing.T) {
+	const item = `{"id":77,"listing":{"id":555,"title":"Stan"},"days":14}`
+	intp := func(n int) *int { return &n }
+	for _, tc := range []struct {
+		name, state, body string
+		promotions        int
+		total, lastPage   *int
+		warning           string
+	}{
+		{"empty array", "scheduled", `[]`, 0, intp(0), intp(1), ""},
+		{"empty data", "scheduled", `{"data":[]}`, 0, intp(0), intp(1), ""},
+		{"null data", "scheduled", `{"data":null}`, 0, intp(0), intp(1), ""},
+		{"empty body", "scheduled", ``, 0, intp(0), intp(1), ""},
+		{"null body", "scheduled", `null`, 0, intp(0), intp(1), ""},
+		{"array with item", "scheduled", `[` + item + `]`, 1, intp(1), intp(1), ""},
+		{"data with item", "scheduled", `{"data":[` + item + `]}`, 1, intp(1), intp(1), ""},
+		{"cursor paginator", "scheduled", `{"data":[` + item + `],"next_cursor":"abc","per_page":1}`, 1, nil, nil, ""},
+		{"links block", "scheduled", `{"data":[` + item + `],"links":{"next":"x"}}`, 1, nil, nil, ""},
+		{"total beside data", "scheduled", `{"data":[` + item + `],"total":25}`, 1, nil, nil, ""},
+		{"list under another key", "scheduled", `{"sponsores":[` + item + `]}`, 0, nil, nil,
+			"1 of 1 items could not be read as promotions; counts are unknown"},
+		{"message object", "scheduled", `{"message":"ok"}`, 0, nil, nil,
+			"1 of 1 items could not be read as promotions; counts are unknown"},
+		{"nested paginator", "scheduled", `{"data":{"data":[` + item + `],"current_page":1,"total":40}}`, 0, nil, nil,
+			"1 of 1 items could not be read as promotions; counts are unknown"},
+		{"unreadable entry", "scheduled", `[` + item + `,{"foo":1}]`, 1, nil, nil,
+			"1 of 2 items could not be read as promotions; counts are unknown"},
+		{"active without meta", "active", `[` + item + `]`, 1, nil, nil, ""},
+		{"finished without meta", "finished", `{"data":[` + item + `]}`, 1, nil, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PIK_CONFIG_DIR", t.TempDir())
+			t.Setenv("PIK_TOKEN", "tok-promo")
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			client := newSellerTestClient(srv.URL, t.TempDir(), true)
+
+			got, err := client.ListPromotions(context.Background(), tc.state, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eq := func(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+			if got.Promotions == nil || len(got.Promotions) != tc.promotions || !eq(got.Total, tc.total) ||
+				!eq(got.LastPage, tc.lastPage) || got.PerPage != nil || got.HasMore || got.Warning != tc.warning {
+				t.Fatalf("page = %+v (total %v, last_page %v)", got, got.Total, got.LastPage)
+			}
+		})
+	}
+}
+
 func TestListPromotionsPassesAPIErrors(t *testing.T) {
 	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
 	t.Setenv("PIK_TOKEN", "tok-promo")
@@ -162,7 +221,7 @@ func TestDecodePromotionPayloadErrors(t *testing.T) {
 	if _, _, err := decodeDataList([]byte(`"text"`)); err == nil {
 		t.Fatal("string payload must fail")
 	}
-	got := buildPromotionsPage(domain.PromotionsPage{State: "active", Promotions: []domain.Promotion{}, Page: 1}, nil, nil)
+	got := buildPromotionsPage(domain.PromotionsPage{State: "active", Promotions: []domain.Promotion{}, Page: 1}, nil, nil, false)
 	if got.Promotions == nil || len(got.Promotions) != 0 {
 		t.Fatalf("empty list must stay [] : %+v", got)
 	}

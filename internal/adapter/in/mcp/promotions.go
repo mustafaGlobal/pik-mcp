@@ -25,7 +25,8 @@ func registerPromotionsReadTools(server *mcpsdk.Server, gateway port.PikGateway)
 			"Each item gives listing_id, listing_title, listing_url, tier (sponsorship type 0|1|2), days, refresh_every, " +
 			"starts_at/ends_at (UTC RFC3339), credit_cost (KM) and auto_renewal; null means OLX.ba did not report it. " +
 			"Pages hold whatever OLX.ba returns per page; has_more says whether to ask for page+1, and a page past the end " +
-			"returns an empty list with a warning. Requires login.",
+			"returns an empty list with a warning. A scheduled list that OLX.ba sends whole, without pagination metadata, " +
+			"reports total = its length, last_page = 1 and per_page null; other lists without metadata keep null counts. Requires login.",
 		Annotations: readOnlyAnnotations("List OLX.ba promotions (sponsorships)"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in listPromotionsArgs) (*mcpsdk.CallToolResult, domain.PromotionsPage, error) {
 		pg, ok := port.AsPromotionsGateway(gateway)
