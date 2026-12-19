@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -181,5 +182,80 @@ func TestQueryLogRecordsPerUserSearches(t *testing.T) {
 	bobLog := readQueryLogEntries(t, filepath.Join(cfgDir, "query-logs", "bob@example.com", "queries.jsonl"))
 	if len(bobLog) != 1 || bobLog[0].Email != "bob@example.com" || !strings.Contains(string(bobLog[0].Arguments), "thinkpad") {
 		t.Errorf("bob queries.jsonl = %+v", bobLog)
+	}
+	if all[0].Source != "interactive" || len(all[0].Keywords) != 1 || all[0].Keywords[0] != "golf 7" {
+		t.Errorf("central[0] source/keywords = %q / %v", all[0].Source, all[0].Keywords)
+	}
+	if all[0].ResultCount == nil || *all[0].ResultCount != 0 {
+		t.Errorf("central[0] result_count = %v, want 0", all[0].ResultCount)
+	}
+	if all[0].ResultBytes == 0 {
+		t.Errorf("central[0] result_bytes = 0, want > 0")
+	}
+	if all[0].ClientName == "" {
+		t.Errorf("central[0] client_name is empty")
+	}
+}
+
+func TestQueryLogExtractNormalizedKeywordsAndResultSummary(t *testing.T) {
+	kws := extractNormalizedKeywords(json.RawMessage(`{"keyword":"215/60 R17 zimske |  215/60 r17 ZIMSKE | Kadjar 17","or_keywords":["Hankook | kadjar 17"]}`))
+	want := []string{"215/60 r17 zimske", "kadjar 17", "hankook"}
+	if len(kws) != len(want) {
+		t.Fatalf("keywords = %v, want %v", kws, want)
+	}
+	for i := range want {
+		if kws[i] != want[i] {
+			t.Errorf("keywords[%d] = %q, want %q", i, kws[i], want[i])
+		}
+	}
+
+	res := &mcpsdk.CallToolResult{
+		Content: []mcpsdk.Content{
+			&mcpsdk.TextContent{Text: `{"total":42,"listings":[{"id":1001},{"id":1002},{"id":1003}]}`},
+		},
+	}
+	sum := extractResultSummary(res)
+	if sum.resultCount == nil || *sum.resultCount != 3 {
+		t.Errorf("resultCount = %v, want 3", sum.resultCount)
+	}
+	if sum.totalMatches == nil || *sum.totalMatches != 42 {
+		t.Errorf("totalMatches = %v, want 42", sum.totalMatches)
+	}
+	if len(sum.returnedIDs) != 3 || sum.returnedIDs[0] != 1001 || sum.returnedIDs[2] != 1003 {
+		t.Errorf("returnedIDs = %v, want [1001 1002 1003]", sum.returnedIDs)
+	}
+	if sum.resultBytes == 0 {
+		t.Errorf("resultBytes = 0, want > 0")
+	}
+
+	if got := querySourceForTool("watch_run"); got != "watch" {
+		t.Errorf("querySourceForTool(watch_run) = %q, want watch", got)
+	}
+	if got := querySourceForTool("search_listings"); got != "interactive" {
+		t.Errorf("querySourceForTool(search_listings) = %q, want interactive", got)
+	}
+}
+
+func TestQueryLogMonthlyRotation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "queries.jsonl")
+	if err := os.WriteFile(path, []byte(`{"tool":"search_listings"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nov := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(path, nov, nov); err != nil {
+		t.Fatal(err)
+	}
+
+	dec := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+	if err := rotateQueryLogIfNeeded(path, dec); err != nil {
+		t.Fatalf("rotateQueryLogIfNeeded: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("active log should have been rotated away, stat err = %v", err)
+	}
+	archive := filepath.Join(dir, "queries-2026-11.jsonl")
+	if data, err := os.ReadFile(archive); err != nil || !strings.Contains(string(data), "search_listings") {
+		t.Errorf("archive %s = %q, err = %v", archive, string(data), err)
 	}
 }

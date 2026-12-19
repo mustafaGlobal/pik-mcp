@@ -16,21 +16,33 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-const maxLoggedArgsBytes = 4096
+const (
+	maxLoggedArgsBytes  = 4096
+	maxReturnedIDsLog   = 10
+	maxNormalizedKWsLog = 20
+)
 
 // QueryLogEntry is one JSONL line recording an MCP tool call (search, lookup,
-// analytics, watch, or account action) with user identity, arguments, and timing.
+// analytics, watch, or account action) with user identity, arguments, result
+// summary, and timing.
 type QueryLogEntry struct {
-	Timestamp  string          `json:"timestamp"`
-	UserID     string          `json:"user_id,omitempty"`
-	Username   string          `json:"username,omitempty"`
-	Email      string          `json:"email,omitempty"`
-	ClientID   string          `json:"client_id,omitempty"`
-	Tool       string          `json:"tool"`
-	Arguments  json.RawMessage `json:"arguments,omitempty"`
-	DurationMS int64           `json:"duration_ms"`
-	Outcome    string          `json:"outcome"`
-	Error      string          `json:"error,omitempty"`
+	Timestamp    string          `json:"timestamp"`
+	UserID       string          `json:"user_id,omitempty"`
+	Username     string          `json:"username,omitempty"`
+	Email        string          `json:"email,omitempty"`
+	ClientID     string          `json:"client_id,omitempty"`
+	ClientName   string          `json:"client_name,omitempty"`
+	Source       string          `json:"source,omitempty"`
+	Tool         string          `json:"tool"`
+	Keywords     []string        `json:"keywords,omitempty"`
+	Arguments    json.RawMessage `json:"arguments,omitempty"`
+	ResultCount  *int            `json:"result_count,omitempty"`
+	TotalMatches *int            `json:"total_matches,omitempty"`
+	ReturnedIDs  []int64         `json:"returned_ids,omitempty"`
+	ResultBytes  int             `json:"result_bytes,omitempty"`
+	DurationMS   int64           `json:"duration_ms"`
+	Outcome      string          `json:"outcome"`
+	Error        string          `json:"error,omitempty"`
 }
 
 var queryLogMu sync.Mutex
@@ -95,9 +107,45 @@ func UserQueryLogPath(email, username, userID string) (string, error) {
 	return filepath.Join(dir, "query-logs", folder, "queries.jsonl"), nil
 }
 
+func rotateQueryLogIfNeeded(path string, now time.Time) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat query log %s: %w", path, err)
+	}
+	fileMonth := info.ModTime().UTC().Format("2006-01")
+	curMonth := now.UTC().Format("2006-01")
+	if fileMonth >= curMonth || info.Size() == 0 {
+		return nil
+	}
+	dir := filepath.Dir(path)
+	ext := filepath.Ext(path)
+	base := strings.TrimSuffix(filepath.Base(path), ext)
+	archive := filepath.Join(dir, fmt.Sprintf("%s-%s%s", base, fileMonth, ext))
+	// Avoid clobbering an existing archive for the same month.
+	if _, err := os.Stat(archive); err == nil {
+		for i := 1; i < 100; i++ {
+			cand := filepath.Join(dir, fmt.Sprintf("%s-%s.%d%s", base, fileMonth, i, ext))
+			if _, cerr := os.Stat(cand); os.IsNotExist(cerr) {
+				archive = cand
+				break
+			}
+		}
+	}
+	if err := os.Rename(path, archive); err != nil {
+		return fmt.Errorf("rotate query log %s -> %s: %w", path, archive, err)
+	}
+	return nil
+}
+
 func appendQueryLogLine(path string, line []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create query log directory: %w", err)
+	}
+	if err := rotateQueryLogIfNeeded(path, time.Now()); err != nil {
+		return err
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -187,6 +235,191 @@ func extractToolErrorText(res *mcpsdk.CallToolResult) string {
 	return "tool error"
 }
 
+func clientNameFromRequest(ctx context.Context, req *mcpsdk.CallToolRequest) string {
+	if ti := tokenInfoFromRequest(ctx, req); ti != nil && ti.Extra != nil {
+		if name, ok := ti.Extra["client_name"].(string); ok && strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
+		}
+	}
+	if req != nil && req.Session != nil {
+		if ci := req.ClientInfo(); ci != nil && strings.TrimSpace(ci.Name) != "" {
+			return strings.TrimSpace(ci.Name)
+		}
+	}
+	return ""
+}
+
+func querySourceForTool(tool string) string {
+	switch tool {
+	case "watch_run":
+		return "watch"
+	default:
+		return "interactive"
+	}
+}
+
+func extractNormalizedKeywords(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	add := func(s string) {
+		for _, part := range strings.Split(s, "|") {
+			norm := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(part))), " ")
+			if norm == "" {
+				continue
+			}
+			if _, ok := seen[norm]; ok {
+				continue
+			}
+			seen[norm] = struct{}{}
+			if len(out) < maxNormalizedKWsLog {
+				out = append(out, norm)
+			}
+		}
+	}
+	for _, key := range []string{"keyword", "query", "q"} {
+		if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
+			add(v)
+		}
+	}
+	if arr, ok := m["or_keywords"].([]any); ok {
+		for _, el := range arr {
+			if s, ok := el.(string); ok {
+				add(s)
+			}
+		}
+	}
+	return out
+}
+
+type queryResultSummary struct {
+	resultCount  *int
+	totalMatches *int
+	returnedIDs  []int64
+	resultBytes  int
+}
+
+func toIntPtr(v any) *int {
+	switch n := v.(type) {
+	case float64:
+		i := int(n)
+		return &i
+	case int:
+		i := n
+		return &i
+	case int64:
+		i := int(n)
+		return &i
+	case json.Number:
+		if i64, err := n.Int64(); err == nil {
+			i := int(i64)
+			return &i
+		}
+	}
+	return nil
+}
+
+func toInt64(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		if n > 0 {
+			return int64(n), true
+		}
+	case int:
+		if n > 0 {
+			return int64(n), true
+		}
+	case int64:
+		if n > 0 {
+			return n, true
+		}
+	case json.Number:
+		if i, err := n.Int64(); err == nil && i > 0 {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func extractResultSummary(res *mcpsdk.CallToolResult) queryResultSummary {
+	var sum queryResultSummary
+	if res == nil || res.IsError {
+		return sum
+	}
+	var payload string
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcpsdk.TextContent); ok {
+			sum.resultBytes += len(tc.Text)
+			if payload == "" && strings.TrimSpace(tc.Text) != "" {
+				payload = strings.TrimSpace(tc.Text)
+			}
+		}
+	}
+	if payload == "" || (payload[0] != '{' && payload[0] != '[') {
+		return sum
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(payload), &parsed); err != nil {
+		return sum
+	}
+	extractIDs := func(items []any) {
+		for _, it := range items {
+			if len(sum.returnedIDs) >= maxReturnedIDsLog {
+				break
+			}
+			obj, ok := it.(map[string]any)
+			if !ok {
+				continue
+			}
+			if id, ok := toInt64(obj["id"]); ok {
+				sum.returnedIDs = append(sum.returnedIDs, id)
+			}
+		}
+	}
+	switch v := parsed.(type) {
+	case []any:
+		n := len(v)
+		sum.resultCount = &n
+		extractIDs(v)
+	case map[string]any:
+		for _, key := range []string{"listings", "items", "deals", "results", "shops", "watches", "data"} {
+			if arr, ok := v[key].([]any); ok {
+				n := len(arr)
+				sum.resultCount = &n
+				extractIDs(arr)
+				break
+			}
+		}
+		if sum.totalMatches == nil {
+			for _, key := range []string{"total_matches", "total"} {
+				if p := toIntPtr(v[key]); p != nil {
+					sum.totalMatches = p
+					break
+				}
+			}
+		}
+		if sum.totalMatches == nil {
+			if meta, ok := v["meta"].(map[string]any); ok {
+				if p := toIntPtr(meta["total"]); p != nil {
+					sum.totalMatches = p
+				}
+			}
+		}
+		if sum.resultCount == nil && sum.totalMatches == nil {
+			if id, ok := toInt64(v["id"]); ok {
+				sum.returnedIDs = append(sum.returnedIDs, id)
+			}
+		}
+	}
+	return sum
+}
+
 func queryLogMiddleware() mcpsdk.Middleware {
 	return func(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 		return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
@@ -213,29 +446,42 @@ func queryLogMiddleware() mcpsdk.Middleware {
 				email = strings.TrimSpace(reqAuth.Email)
 			}
 			clientID := clientIDFromRequest(ctx, callReq)
+			clientName := clientNameFromRequest(ctx, callReq)
 
 			outcome := "ok"
 			errMsg := ""
+			var sum queryResultSummary
 			if err != nil {
 				outcome = "error"
 				errMsg = err.Error()
-			} else if callRes, ok := res.(*mcpsdk.CallToolResult); ok && callRes != nil && callRes.IsError {
-				outcome = "error"
-				errMsg = extractToolErrorText(callRes)
+			} else if callRes, ok := res.(*mcpsdk.CallToolResult); ok && callRes != nil {
+				if callRes.IsError {
+					outcome = "error"
+					errMsg = extractToolErrorText(callRes)
+				} else {
+					sum = extractResultSummary(callRes)
+				}
 			}
 
 			args := compactArgsJSON(callReq.Params.Arguments)
 			entry := QueryLogEntry{
-				Timestamp:  start.UTC().Format(time.RFC3339Nano),
-				UserID:     userID,
-				Username:   username,
-				Email:      email,
-				ClientID:   clientID,
-				Tool:       callReq.Params.Name,
-				Arguments:  args,
-				DurationMS: durMS,
-				Outcome:    outcome,
-				Error:      errMsg,
+				Timestamp:    start.UTC().Format(time.RFC3339Nano),
+				UserID:       userID,
+				Username:     username,
+				Email:        email,
+				ClientID:     clientID,
+				ClientName:   clientName,
+				Source:       querySourceForTool(callReq.Params.Name),
+				Tool:         callReq.Params.Name,
+				Keywords:     extractNormalizedKeywords(args),
+				Arguments:    args,
+				ResultCount:  sum.resultCount,
+				TotalMatches: sum.totalMatches,
+				ReturnedIDs:  sum.returnedIDs,
+				ResultBytes:  sum.resultBytes,
+				DurationMS:   durMS,
+				Outcome:      outcome,
+				Error:        errMsg,
 			}
 			recordQueryLog(entry)
 

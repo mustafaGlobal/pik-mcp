@@ -257,13 +257,19 @@ func (o *oauthServer) verifier(ctx context.Context, token string, req *http.Requ
 	if err != nil {
 		return nil, auth.ErrInvalidToken
 	}
+	extra := map[string]any{
+		"client_id": ti.GetClientID(),
+	}
+	if c, err := o.clients.GetByID(ctx, ti.GetClientID()); err == nil && c != nil {
+		if rc, ok := c.(*registeredClient); ok && strings.TrimSpace(rc.Name) != "" {
+			extra["client_name"] = strings.TrimSpace(rc.Name)
+		}
+	}
 	return &auth.TokenInfo{
 		Scopes:     strings.Fields(ti.GetScope()),
 		Expiration: ti.GetAccessCreateAt().Add(ti.GetAccessExpiresIn()),
 		UserID:     ti.GetUserID(),
-		Extra: map[string]any{
-			"client_id": ti.GetClientID(),
-		},
+		Extra:      extra,
 	}, nil
 }
 
