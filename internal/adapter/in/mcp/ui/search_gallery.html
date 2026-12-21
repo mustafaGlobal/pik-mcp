@@ -65,58 +65,100 @@
     background: var(--surface);
     color: var(--text);
     font-size: 12px;
-    width: 210px;
+    flex: 1 1 160px;
+    max-width: 240px;
+    min-width: 0;
   }
-  .grid {
+  /* Compact rows: a small thumbnail beside title, price and city, about 70px
+     per listing, so a page of 20+ results stays short in a chat. */
+  .list {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+    gap: 6px;
   }
-  .card {
+  /* Bounded height: once expanded, the list scrolls inside the card instead
+     of stretching the conversation. Six collapsed rows fit without a scrollbar. */
+  .list-scroll {
+    max-height: 460px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding: 6px;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
+    border-radius: 10px;
     cursor: pointer;
-    transition: transform 0.12s, border-color 0.12s;
+    transition: border-color 0.12s;
   }
-  .card:hover { transform: translateY(-1px); border-color: var(--accent); }
-  .media {
+  .row:hover, .row:focus-visible { border-color: var(--accent); outline: none; }
+  .thumb {
     position: relative;
-    aspect-ratio: 4 / 3;
+    flex: 0 0 56px;
+    width: 56px;
+    height: 56px;
+    border-radius: 8px;
     background: var(--surface-2);
     overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: center;
   }
-  .media img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .media-empty { color: var(--muted); font-size: 12px; }
-  .pill {
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb-empty { color: var(--muted); font-size: 10px; text-align: center; }
+  .pill-discount {
     position: absolute;
-    padding: 2px 7px;
+    left: 3px;
+    top: 3px;
+    padding: 0 5px;
     border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
-    background: rgba(17, 24, 39, 0.76);
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 14px;
+    background: var(--discount);
     color: #fff;
   }
-  .pill-photos { right: 6px; bottom: 6px; }
-  .pill-discount { left: 6px; top: 6px; background: var(--discount); }
-  .info { padding: 9px 10px 10px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
+  .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .title {
     font-weight: 600;
     font-size: 13px;
+    line-height: 1.3;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    overflow-wrap: anywhere;
   }
-  .price { font-weight: 800; font-size: 15px; color: var(--accent); }
-  .price-eur { font-weight: 500; font-size: 11px; color: var(--muted); margin-left: 5px; }
-  .meta { font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: auto; }
+  .line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .price { flex: 0 0 auto; font-weight: 800; font-size: 14px; color: var(--accent); white-space: nowrap; }
+  .price-eur { font-weight: 500; font-size: 11px; color: var(--muted); margin-left: 4px; }
+  .meta {
+    flex: 1;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .more {
+    display: block;
+    width: 100%;
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--accent);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .more:hover, .more:focus-visible { border-color: var(--accent); outline: none; }
   .empty {
     padding: 24px;
     text-align: center;
@@ -134,7 +176,18 @@
 <script>
 (function () {
   var rpcId = 1;
-  var state = { items: [], total: 0, thumbs: {}, query: "" };
+  // Rows shown before the "show more" button; the rest open on tap.
+  var INITIAL_VISIBLE = 6;
+  var state = { items: [], total: 0, thumbs: {}, query: "", expanded: false };
+
+  // The listings are Bosnian; follow the host's language for the one
+  // interactive label, falling back to English like the rest of the card.
+  var lang = String((navigator.languages && navigator.languages[0]) || navigator.language || "").toLowerCase();
+  var local = /^(bs|hr|sr|sh|cnr)\b/.test(lang);
+  var text = {
+    more: function (n) { return local ? "Prikaži još " + n : "Show " + n + " more"; },
+    less: local ? "Prikaži manje" : "Show less"
+  };
 
   function post(msg) {
     if (window.parent && window.parent !== window) {
@@ -222,6 +275,61 @@
     return { main: main, eur: eur, hasDiscount: !!p.has_discount };
   }
 
+  function renderRow(it) {
+    var row = el("div", "row");
+    var url = safeHTTPURL(it.url || (it.id ? "https://olx.ba/artikal/" + it.id : ""));
+    if (url) {
+      row.tabIndex = 0;
+      row.setAttribute("role", "link");
+      row.addEventListener("click", function () { openExternal(url); });
+      row.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openExternal(url);
+        }
+      });
+    }
+
+    var thumbBox = el("div", "thumb");
+    var thumb = itemThumb(it);
+    if (thumb) {
+      var img = document.createElement("img");
+      img.src = thumb;
+      img.alt = it.title || "";
+      img.loading = "lazy";
+      img.referrerPolicy = "no-referrer";
+      thumbBox.appendChild(img);
+    } else {
+      thumbBox.appendChild(el("span", "thumb-empty", "No photo"));
+    }
+    var p = formatPrice(it.price);
+    if (p.hasDiscount) thumbBox.appendChild(el("span", "pill-discount", "%"));
+    row.appendChild(thumbBox);
+
+    var info = el("div", "info");
+    info.appendChild(el("div", "title", it.title || ("Listing #" + (it.id || ""))));
+    var line = el("div", "line");
+    var priceEl = el("span", "price", p.main);
+    if (p.eur) priceEl.appendChild(el("span", "price-eur", p.eur));
+    line.appendChild(priceEl);
+
+    var parts = [];
+    if (it.city && it.city.name) parts.push(it.city.name);
+    if (it.year) parts.push(String(it.year));
+    if (it.km) parts.push(Math.round(it.km).toLocaleString("en-US") + " km");
+    if (it.fuel) parts.push(it.fuel);
+    if (it.area_m2) parts.push(it.area_m2 + " m²");
+    if (it.photo_count && it.photo_count > 1) parts.push(it.photo_count + " photos");
+    if (parts.length > 0) {
+      var meta = el("span", "meta", parts.join(" · "));
+      meta.title = parts.join(" · ");
+      line.appendChild(meta);
+    }
+    info.appendChild(line);
+    row.appendChild(info);
+    return row;
+  }
+
   function render() {
     var root = document.getElementById("root");
     root.textContent = "";
@@ -244,7 +352,7 @@
       var input = document.createElement("input");
       input.type = "search";
       input.className = "filter";
-      input.placeholder = "Filter cards…";
+      input.placeholder = "Filter listings…";
       input.value = state.query;
       input.addEventListener("input", function (e) {
         state.query = e.target.value;
@@ -260,51 +368,28 @@
       return;
     }
 
-    var grid = el("div", "grid");
-    filtered.forEach(function (it) {
-      var card = el("div", "card");
-      var url = safeHTTPURL(it.url || (it.id ? "https://olx.ba/artikal/" + it.id : ""));
-      if (url) {
-        card.addEventListener("click", function () { openExternal(url); });
-      }
+    var limit = state.expanded ? filtered.length : Math.min(filtered.length, INITIAL_VISIBLE);
+    var list = el("div", "list list-scroll");
+    for (var i = 0; i < limit; i++) {
+      list.appendChild(renderRow(filtered[i]));
+    }
+    root.appendChild(list);
 
-      var media = el("div", "media");
-      var thumb = itemThumb(it);
-      if (thumb) {
-        var img = document.createElement("img");
-        img.src = thumb;
-        img.alt = it.title || "";
-        img.loading = "lazy";
-        img.referrerPolicy = "no-referrer";
-        media.appendChild(img);
-      } else {
-        media.appendChild(el("span", "media-empty", "No photo"));
-      }
-      var p = formatPrice(it.price);
-      if (p.hasDiscount) media.appendChild(el("span", "pill pill-discount", "Discount"));
-      if (it.photo_count && it.photo_count > 1) {
-        media.appendChild(el("span", "pill pill-photos", it.photo_count + " photos"));
-      }
-      card.appendChild(media);
-
-      var info = el("div", "info");
-      info.appendChild(el("div", "title", it.title || ("Listing #" + (it.id || ""))));
-      var priceEl = el("div", "price", p.main);
-      if (p.eur) priceEl.appendChild(el("span", "price-eur", p.eur));
-      info.appendChild(priceEl);
-
-      var meta = el("div", "meta");
-      if (it.city && it.city.name) meta.appendChild(el("span", "", it.city.name));
-      if (it.year) meta.appendChild(el("span", "", String(it.year)));
-      if (it.km) meta.appendChild(el("span", "", Math.round(it.km).toLocaleString("en-US") + " km"));
-      if (it.fuel) meta.appendChild(el("span", "", it.fuel));
-      if (it.area_m2) meta.appendChild(el("span", "", it.area_m2 + " m²"));
-      if (meta.childNodes.length > 0) info.appendChild(meta);
-
-      card.appendChild(info);
-      grid.appendChild(card);
-    });
-    root.appendChild(grid);
+    var hidden = filtered.length - INITIAL_VISIBLE;
+    if (hidden > 0) {
+      var more = el("button", "more", state.expanded ? text.less : text.more(hidden));
+      more.type = "button";
+      more.setAttribute("aria-expanded", state.expanded ? "true" : "false");
+      more.addEventListener("click", function () {
+        state.expanded = !state.expanded;
+        render();
+        if (!state.expanded) {
+          var l = document.querySelector(".list-scroll");
+          if (l) l.scrollTop = 0;
+        }
+      });
+      root.appendChild(more);
+    }
     notifySize();
   }
 
@@ -335,6 +420,7 @@
           state.total = (res.doc.meta && res.doc.meta.total) || list.length;
           state.thumbs = res.thumbs || {};
           state.query = "";
+          state.expanded = false;
           render();
         }
       }
@@ -352,6 +438,7 @@
         state.total = (doc.meta && doc.meta.total) || list.length;
         state.thumbs = (window.openai.toolResponseMetadata && window.openai.toolResponseMetadata.pik_thumbnails) || {};
         state.query = "";
+        state.expanded = false;
         render();
       }
     }

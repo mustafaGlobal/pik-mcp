@@ -154,7 +154,7 @@ Browsable read-only JSON resources (`resources/list`, `resources/templates/list`
 `get_listing` and `search_listings` attach MCP App UI metadata (`_meta.ui.resourceUri`) backed by two self-contained `ui://` HTML resources (`text/html;profile=mcp-app`):
 
 - `ui://pik/listing-gallery` — interactive photo carousel, thumbnails, keyboard navigation, price/status badges, key attributes, and "Open on OLX.ba" action.
-- `ui://pik/search-gallery` — responsive photo card grid with client-side filtering and cover thumbnails passed via `_meta.pik_thumbnails` (so compact mode still omits image arrays from LLM context).
+- `ui://pik/search-gallery` — compact result rows (small cover thumbnail beside title, price and city), the first 6 shown with a "show more" toggle, a height-capped list that scrolls inside the card, client-side filtering, and cover thumbnails passed via `_meta.pik_thumbnails` (so compact mode still omits image arrays from LLM context).
 
 MCP Apps-capable hosts (e.g. Claude Desktop/Web, ChatGPT, VS Code) render these views inline; CLI clients (Claude Code, Codex) ignore `_meta.ui` and continue using the structured JSON output.
 

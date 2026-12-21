@@ -151,3 +151,39 @@ func TestMCPAppUIResourcesAndToolMetadata(t *testing.T) {
 		t.Errorf("_meta.pik_thumbnails[555] = %q, want cover URL", got)
 	}
 }
+
+// TestSearchGalleryStaysCompact guards the layout that keeps a long result
+// list short inside a chat: compact thumbnail rows instead of full-width
+// photo cards, only the first rows shown until the user asks for more, and
+// a height-bounded list that scrolls inside the card.
+func TestSearchGalleryStaysCompact(t *testing.T) {
+	html := searchGalleryHTML
+	for _, want := range []string{
+		`var INITIAL_VISIBLE = 6;`,      // first page of rows
+		`el("div", "list list-scroll")`, // bounded list container
+		`.list-scroll {`,                // its scroll rule
+		`max-height: 460px;`,            // height cap
+		`overflow-y: auto;`,             // scrolls inside the card
+		`flex: 0 0 56px;`,               // small fixed thumbnail
+		`el("button", "more"`,           // show more / show less toggle
+		`"Prikaži još "`,                // Bosnian label for bs/hr/sr hosts
+		`"Show " + n + " more"`,         // English fallback
+		`aria-expanded`,                 // toggle state for screen readers
+		`state.expanded = false;`,       // new results start collapsed
+		`minmax(min(300px, 100%), 1fr)`, // one column on narrow phones
+		`prefers-color-scheme: dark`,    // dark theme kept
+		`ui/notifications/size-changed`, // host still told the new height
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("search gallery HTML missing %q", want)
+		}
+	}
+	for _, gone := range []string{
+		`aspect-ratio: 4 / 3;`, // full-width photo cards
+		`minmax(210px, 1fr)`,   // old card grid
+	} {
+		if strings.Contains(html, gone) {
+			t.Errorf("search gallery HTML still contains %q", gone)
+		}
+	}
+}
